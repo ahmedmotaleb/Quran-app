@@ -147,6 +147,17 @@ class BookingReschedule(APIView):
         return Response(BookingSerializer(b).data)
 
 
+def _attendance_activity(teacher, b, old: str) -> None:
+    """«نشاط المستخدمين»: the teacher recorded attendance; an absence may notify the owner (once per booking)."""
+    from apps.core import owner_alerts
+    from apps.core.activity import K, record
+
+    record(teacher, K.ATTENDANCE, f"occ:{b.occurrence_id}")
+    if b.attendance == "absent" and old != "absent":
+        owner_alerts.emit_later("student_absent", "غياب طالب", f"{b.student.full_name} · {teacher.display_name} · {owner_alerts._hm(b.occurrence.starts_at)}",
+                                ref=f"booking:{b.pk}")
+
+
 class BookingAttendance(APIView):
     """Teacher marks attendance after the session starts. Corrections are audited."""
 
@@ -168,6 +179,7 @@ class BookingAttendance(APIView):
             old = b.attendance
             excuses.mark_attendance(b, s.validated_data["attendance"], request.user)
             audit("booking.attendance", actor=request.user, target=b, request=request, old=old, new=b.attendance)
+            _attendance_activity(request.user, b, old)
         if b.attendance != old:
             from .services import notify_attendance
             tx.on_commit(lambda: notify_attendance(b.pk))
@@ -297,6 +309,9 @@ class BookingJoin(APIView):
         from .meeting import LABELS
 
         marked = check_in(b.pk, request)   # attendance on joining, and the teacher is told (checkin.py)
+        from apps.core.activity import session_joined
+
+        session_joined(request.user, o)
         return Response({"url": o.meeting_url, "provider": o.meeting_provider, "provider_label": LABELS.get(o.meeting_provider, ""),
                          "attendance": marked})
 
@@ -393,3 +408,22 @@ class InternalSessionReminders(APIView):
         if not secret or not hmac.compare_digest(given.encode(), secret.encode()):
             raise ApiError("not_found", "العنصر المطلوب غير موجود.", 404)
         return Response({"sent": send_due()})
+
+
+class TeacherOccurrenceJoined(APIView):
+    """POST: the teacher opened their session's meeting from HALQA («ابدأ الجلسة» / «انضم»), inside the join window.
+    Recorded for «نشاط المستخدمين» (the first participant to join means the session started). Nothing else changes."""
+
+    permission_classes = [IsTeacher]
+
+    def post(self, request, pk):
+        o = SessionOccurrence.objects.select_related("teacher").filter(pk=pk, teacher=request.user).first()
+        if o is None:
+            raise ApiError("not_found", "العنصر المطلوب غير موجود.", 404)
+        now, cfg = timezone.now(), AppSettings.load()
+        if o.status == SessionOccurrence.Status.CANCELLED or now > o.ends_at or now < o.starts_at - timedelta(minutes=cfg.join_minutes):
+            return Response(status=204)   # outside the session: nothing to record
+        from apps.core.activity import session_joined
+
+        session_joined(request.user, o)
+        return Response(status=204)

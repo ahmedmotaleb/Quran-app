@@ -220,6 +220,10 @@ export const closeSlot = (id: number) => api<null>('POST', `teacher/occurrences/
 export const setMeetingLink = (id: number, url: string) => api<ApiTeacherOcc>('PUT', `teacher/occurrences/${id}/meeting`, { url });
 /** The booked student's link, only while the join window is open. */
 /** Also records the student's attendance the first time (`attendance`: "present" / "late", or null if already set). */
+/** «نشاط المستخدمين»: the app is open in the foreground (never sent by background polls). */
+export const activityBeat = () => api<void>('POST', 'me/activity');
+/** The teacher opened their session's meeting from HALQA (recorded for the owner's activity figures). */
+export const teacherJoined = (occurrence: number) => api<void>('POST', `teacher/occurrences/${occurrence}/joined`);
 export const joinBooking = (id: number) => api<{ url: string; provider: string; provider_label: string; attendance?: 'present' | 'late' | null }>('POST', `bookings/${id}/join`);
 export const markAttendance = (booking: number, attendance: string) => api<ApiBooking>('POST', `bookings/${booking}/attendance`, { attendance });
 

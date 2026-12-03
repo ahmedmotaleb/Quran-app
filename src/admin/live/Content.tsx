@@ -48,8 +48,8 @@ const COURSE_ACTIONS: BulkDef[] = [
     body: (n) => `أنت على وشك حذف ${items(n)}. لا يمكن التراجع عن هذا الإجراء. تُحذف المسودات الفارغة فقط (بلا دروس أو تسجيلات أو اختبارات)؛ غيرها يبقى كما هو.`, ok: (n) => `حذف ${items(n)}` },
 ];
 
-export function CoursesLive() {
-  const { q, update } = useListUrl('lectures');
+export function CoursesLive({ section = 'lectures' }: { section?: string } = {}) {
+  const { q, update } = useListUrl(section);
   const [text, setText] = useUrlSearch(q, update);
   const sort = q.sort ?? '-updated'; const page = Number(q.page ?? 1) || 1;
   const params = { ...listParams(q), sort, page: String(page) };

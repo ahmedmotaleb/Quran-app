@@ -647,6 +647,7 @@ export const courseOptions = async (): Promise<[string, string][]> =>
 /** Params for the list API from the URL state: everything but the UI-only keys. */
 export function listParams(q: Record<string, string>, defaults: Record<string, string> = {}) {
   const p: Record<string, string> = { ...defaults, ...q, page_size: String(PAGE_SIZE) };
+  delete p.tab; delete p.sub;   // the «الحلقات» page's own tabs, never a server filter
   return p;
 }
 /** The filter sent with "all filtered results": the same params minus paging and sort. */

@@ -8,7 +8,8 @@ import { COUNTS_EVENT, adminLogin, adminRestore, can, canSection, goSection, sec
 import { LIVE, api, type ApiError } from '@/api/client';
 import * as LA from './live/api';
 const PeopleLive = lazy(() => import('./live/People'));
-const CirclesLive = lazy(() => import('./live/Scheduling').then((m) => ({ default: m.CirclesLive })));
+const CirclesHub = lazy(() => import('./live/CirclesHub'));
+const ActivityLive = lazy(() => import('./live/Activity'));
 const BookingsLive = lazy(() => import('./live/Scheduling').then((m) => ({ default: m.BookingsLive })));
 /** Non-people sections that run on the API in live mode. */
 const CoursesLive = lazy(() => import('./live/Content').then((m) => ({ default: m.CoursesLive })));
@@ -21,7 +22,7 @@ const ReportsLive = lazy(() => import('./live/Reports'));
 const SupportLive = lazy(() => import('./live/Support'));
 const AdhkarLive = lazy(() => import('./live/Adhkar'));
 const LIVE_OTHER: Partial<Record<Section, () => JSX.Element>> = {
-  settings: () => <SettingsLive />, admins: () => <AdminsLive />, excuses: () => <ExcusesLive />, teacherRequests: () => <TeacherRequestsLive />, reports: () => <ReportsLive />, support: () => <SupportLive />, adhkar: () => <AdhkarLive />, circles: () => <CirclesLive />, bookings: () => <BookingsLive />, lectures: () => <CoursesLive />, quizzes: () => <QuizzesLive />,
+  settings: () => <SettingsLive />, admins: () => <AdminsLive />, excuses: () => <ExcusesLive />, teacherRequests: () => <TeacherRequestsLive />, reports: () => <ReportsLive />, support: () => <SupportLive />, adhkar: () => <AdhkarLive />, circles: () => <CirclesHub />, bookings: () => <BookingsLive />, lectures: () => <CoursesLive />, activity: () => <ActivityLive />, quizzes: () => <QuizzesLive />,
 };
 
 /** Sections that run on the real API in live mode; the rest still show demo data (labelled). */
@@ -53,7 +54,7 @@ import AdminSettings from './AdminSettings';
 import { pageTitle } from '@/theme/brand';
 import { Logo } from '@/components/Logo';
 import { promptInstall, useInstall } from '@/pwa/install';
-import { AdminSidebar, AdminTopBar, NAV } from './AdminNav';
+import { AdminSidebar, AdminTopBar, sectionLabel } from './AdminNav';
 import { PushDiagnostics } from '@/pwa/PushDiagnostics';
 
 /** Back to the learners' app. The portal may run on its own address (the admin service), so ask the server where. */
@@ -159,7 +160,8 @@ const TITLES: Record<Section, string> = {
   students: 'اعتماد حسابات الطلاب وربطهم بالمعلمين وأولياء الأمور',
   teachers: 'اعتماد المعلمين ومتابعة طلابهم وحلقاتهم',
   parents: 'ربط أولياء الأمور بأبنائهم؛ يرى كلٌّ منهم بيانات أبنائه فقط',
-  circles: 'الحلقات الجماعية ومواعيدها وسعتها',
+  circles: LIVE ? 'الحلقات والمحاضرات وجدول الأسبوع والحجوزات وطلبات الاعتذار في مكان واحد' : 'الحلقات الجماعية ومواعيدها وسعتها',
+  activity: 'من يستخدم الحلقة فعليًا: الدخول والنشاط والجلسات والحضور، وتنبيهات المالك والتقرير الأسبوعي',
   bookings: 'كل الحجوزات على المنصة بتوقيت القاهرة',
   lectures: 'مراجعة المحاضرات قبل نشرها للطلاب',
   quizzes: 'مراجعة الاختبارات قبل نشرها للطلاب',
@@ -201,7 +203,7 @@ function Portal() {
     window.addEventListener('popstate', on);
     return () => window.removeEventListener('popstate', on);
   }, []);
-  const label = NAV.find((n) => n[0] === s.sec)![1];
+  const label = sectionLabel(s.sec);
 
   const footer = (
     <>
@@ -281,7 +283,7 @@ function Overview({ counts }: { counts: Partial<Record<Section, number>> }) {
           {open.length === 0 && <p style={{ margin: 0, fontSize: 15, color: color.muted, display: 'flex', gap: 6, alignItems: 'center' }}><Icon name="check" size={18} /> لا توجد إجراءات معلقة.</p>}
           {open.map(([k, txt]) => (
             <button key={k} onClick={() => goSection(k)} style={{ minHeight: 52, padding: '0 14px', borderRadius: 12, border: `1px solid ${color.divider}`, background: color.ivory, display: 'flex', alignItems: 'center', gap: 10, textAlign: 'right', cursor: 'pointer', color: color.ink, fontSize: 15 }}>
-              <span style={{ flex: 1 }}>{txt(counts[k]!)}</span><span style={{ fontWeight: 700, color: color.primary, whiteSpace: 'nowrap' }}>{NAV.find((n) => n[0] === k)![1]} ←</span>
+              <span style={{ flex: 1 }}>{txt(counts[k]!)}</span><span style={{ fontWeight: 700, color: color.primary, whiteSpace: 'nowrap' }}>{sectionLabel(k)} ←</span>
             </button>
           ))}
         </section>
@@ -341,7 +343,7 @@ function OverviewLive({ c }: { c: LiveCounts }) {
         {open.length === 0 && <p style={{ margin: 0, fontSize: 15, color: color.muted }}>لا توجد إجراءات معلقة.</p>}
         {open.map(([k, v, t]) => (
           <button key={t} onClick={() => goSection(k)} style={{ minHeight: 52, padding: '0 14px', borderRadius: 12, border: `1px solid ${color.divider}`, background: color.ivory, display: 'flex', alignItems: 'center', gap: 10, textAlign: 'right', cursor: 'pointer', color: color.ink, fontSize: 15 }}>
-            <span style={{ flex: 1 }}><span style={{ fontFamily: font.latin }}>{v}</span> {t}</span><span style={{ fontWeight: 700, color: color.primary }}>{NAV.find((x) => x[0] === k)![1]} ←</span>
+            <span style={{ flex: 1 }}><span style={{ fontFamily: font.latin }}>{v}</span> {t}</span><span style={{ fontWeight: 700, color: color.primary }}>{sectionLabel(k)} ←</span>
           </button>
         ))}
       </section>

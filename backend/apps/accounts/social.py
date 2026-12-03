@@ -95,8 +95,20 @@ def device_label(request) -> str:
     return " · ".join(x for x in (br, os_) if x) or "متصفح"
 
 
+def registered(user) -> None:
+    """«نشاط المستخدمين» and the owner's «تسجيل مستخدم جديد» notice (after commit)."""
+    from apps.core import owner_alerts
+    from apps.core.activity import K, _role_ar, record
+
+    record(user, K.REGISTERED)
+    owner_alerts.emit_later("registration", "تسجيل مستخدم جديد", f"{user.full_name} · {_role_ar(user.role)}", ref=f"user:{user.pk}")
+
+
 def record_session(request, user, *, method: str, token: AuthToken | None = None) -> LoginSession:
+    from apps.core.activity import K, record
+
     key = "" if token else (request.session.session_key or "")
+    record(user, K.LOGIN)   # «نشاط المستخدمين»: every sign-in path passes here (admins are not counted)
     return LoginSession.objects.create(user=user, session_key=key, token=token, method=method, device=device_label(request))
 
 
@@ -317,6 +329,7 @@ class OAuthSignup(APIView):
                     TeacherProfile.objects.create(user=user)   # approved_at empty: the existing approval decides
                 link_identity(user, i)
                 audit("user.registered", actor=user, target=user, request=request, via=i["provider"], role=role)
+                registered(user)
         except IntegrityError:
             raise ApiError("email_taken", "لهذا البريد حساب بالفعل. سجّل الدخول به ثم اربط من «طرق تسجيل الدخول».", 409) from None
         if role == Role.TEACHER:

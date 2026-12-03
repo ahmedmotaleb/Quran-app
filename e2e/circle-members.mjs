@@ -10,6 +10,7 @@ const errs = []; page.on('pageerror', (e) => errs.push(e.message));
 let fails = 0;
 const step = async (name, fn) => { try { await fn(); console.log('OK  ', name); } catch (e) { fails++; console.log('FAIL', name, e.message.split('\n')[0]); await page.screenshot({ path: `${out}/members-fail-${name.replace(/\W+/g, '_')}.png` }); } };
 const nav = (name) => page.getByRole('navigation', { name: 'التنقل في لوحة الإدارة' }).getByRole('button', { name: new RegExp(`^${name}`) }).click();
+const hub = async (tab) => { await nav('الحلقات'); await page.getByRole('tablist', { name: 'أقسام الحلقات' }).getByRole('tab', { name: tab, exact: true }).click(); };
 const dialog = () => page.getByRole('dialog').last();
 const CN = `حلقة الأعضاء ${Date.now() % 100000}`;
 const studentApi = async (email, path) => {
@@ -23,7 +24,7 @@ await page.getByRole('button', { name: 'دخول' }).click(); await page.getByTe
 
 const pyDay = ((new Date().getDay() + 2) % 7 + 6) % 7; // two days ahead, Python Monday = 0
 await step('create, schedule and publish a circle for 2 students', async () => {
-  await nav('الحلقات'); await page.getByRole('button', { name: 'حلقة جديدة' }).click();
+  await hub('الحلقات'); await page.getByRole('button', { name: 'حلقة جديدة' }).click();
   await dialog().locator('#ci-n').fill(CN);
   await dialog().locator('#ci-t').selectOption({ label: 'الأستاذ خالد العمري' });
   await dialog().locator('#ci-c').fill('2'); await dialog().getByRole('button', { name: 'حفظ' }).click();
@@ -53,7 +54,7 @@ await step('«نقل إلى حلقة» from the Students list fills the circle',
   await dialog().locator('button[type=submit]').click(); await resp;
   await page.getByText('تم تنفيذ الإجراء على عنصر واحد').waitFor();
   await page.waitForLoadState('networkidle');
-  await nav('الحلقات'); await page.getByRole('button', { name: CN }).click();
+  await hub('الحلقات'); await page.getByRole('button', { name: CN }).click();
   await dialog().getByText('(2/2)').waitFor();
   await dialog().getByRole('button', { name: 'الحلقة مكتملة' }).waitFor();
 });

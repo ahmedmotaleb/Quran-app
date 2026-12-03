@@ -9,7 +9,7 @@ import * as E from '@/api/endpoints';
 import { identifierError } from '@/store/store';
 
 /** Sidebar sections, in the order the brief lists them. */
-export type Section = 'overview' | 'students' | 'teachers' | 'parents' | 'circles' | 'bookings' | 'lectures' | 'quizzes' | 'subs' | 'settings' | 'admins' | 'excuses' | 'teacherRequests' | 'reports' | 'support' | 'adhkar';
+export type Section = 'overview' | 'students' | 'teachers' | 'parents' | 'circles' | 'bookings' | 'lectures' | 'quizzes' | 'subs' | 'settings' | 'admins' | 'excuses' | 'teacherRequests' | 'reports' | 'support' | 'adhkar' | 'activity';
 export type Dialog =
   | { kind: 'link'; id: number; approve: boolean }
   | { kind: 'user'; id: number | null; role: UserRole }
@@ -20,11 +20,13 @@ export type Dialog =
   | { kind: 'confirm'; title: string; body: string; ok: string; onOk: () => void }
   | null;
 
-const SECTIONS: Section[] = ['overview', 'students', 'teachers', 'parents', 'circles', 'bookings', 'lectures', 'quizzes', 'subs', 'settings', 'admins', 'excuses', 'teacherRequests', 'reports', 'support', 'adhkar'];
+const SECTIONS: Section[] = ['overview', 'students', 'teachers', 'parents', 'circles', 'bookings', 'lectures', 'quizzes', 'subs', 'settings', 'admins', 'excuses', 'teacherRequests', 'reports', 'support', 'adhkar', 'activity'];
 
 /** What each section needs (the server checks every request; this only hides what would be refused). */
 export const SECTION_PERM: Partial<Record<Section, string[]>> = {
-  students: ['users.view'], teachers: ['teachers.view'], parents: ['parents.view'], circles: ['circles.view'], bookings: ['bookings.view'],
+  students: ['users.view'], teachers: ['teachers.view'], parents: ['parents.view'], bookings: ['bookings.view'],
+  // «الحلقات» gathers circles, lectures, the schedule, bookings and excuses (owner request 3 Dec 2026): any of them opens it.
+  circles: LIVE ? ['circles.view', 'sessions.view', 'bookings.view', 'courses.view', 'excuses.review'] : ['circles.view'], activity: ['activity.view'],
   lectures: ['courses.view'], quizzes: ['courses.view'], settings: ['settings.view', 'audit.view'], admins: ['admins.manage'], excuses: ['excuses.review'], teacherRequests: ['teachers.view'], reports: ['analytics.view'], support: ['support.view'], adhkar: ['adhkar.view'],
 };
 /** The signed-in admin's permissions (owners hold every permission). Demo mode: everything. */
@@ -62,8 +64,15 @@ if (typeof navigator !== 'undefined' && navigator.serviceWorker) {
 /** `#/admin/<section>?…` → the section (list filters after `?` belong to that section's screen). */
 export function sectionFromHash(): Section | null {
   const m = window.location.hash.match(/^#\/admin\/([A-Za-z]+)/);
+  // The old «المحاضرات» and «الجلسات والحجوزات» addresses (bookmarks, notices) open their tab in «الحلقات».
+  const moved = LIVE ? OLD_TO_HUB[m?.[1] ?? ''] : undefined;
+  if (moved) {
+    window.history.replaceState(null, '', `#/admin/circles?${moved}`);
+    return 'circles';
+  }
   return m && SECTIONS.includes(m[1] as Section) ? (m[1] as Section) : null;
 }
+export const OLD_TO_HUB: Record<string, string> = { lectures: 'tab=circles&sub=lectures', bookings: 'tab=bookings' };
 
 const initial = () => ({
   authed: false,
@@ -98,9 +107,19 @@ export function toast(m: string) {
 }
 
 export function goSection(sec: Section, fromHistory = false) {
+  if (LIVE && OLD_TO_HUB[sec]) {   // merged into «الحلقات»
+    window.history.pushState(null, '', `#/admin/circles?${OLD_TO_HUB[sec]}`);
+    set({ sec: 'circles', q: '', f: 'all', extra: 'all', page: 1, dialog: null });
+    return;
+  }
+  const same = get().sec === sec;
   set({ sec, q: '', f: 'all', extra: 'all', page: 1, dialog: null });
   // The section lives in the URL so refresh and back/forward return to it (filters follow after `?`).
-  if (!fromHistory && window.location.hash.split('?')[0] !== `#/admin/${sec}`) window.history.pushState(null, '', `#/admin/${sec}`);
+  if (!fromHistory && window.location.hash !== `#/admin/${sec}`) {
+    window.history.pushState(null, '', `#/admin/${sec}`);
+    // Tapping the section you are in returns it to its start (tab and filters live in the address).
+    if (same) window.dispatchEvent(new PopStateEvent('popstate'));
+  }
   window.scrollTo({ top: 0 });
 }
 

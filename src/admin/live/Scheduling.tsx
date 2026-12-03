@@ -306,8 +306,8 @@ export function BookingsLive() {
   );
 }
 
-function BookingsList() {
-  const { q, update } = useListUrl('bookings');
+export function BookingsList({ section = 'bookings' }: { section?: string } = {}) {
+  const { q, update } = useListUrl(section);
   const [text, setText] = useUrlSearch(q, update);
   const when = (q.when ?? 'upcoming') as 'upcoming' | 'past' | 'all';
   const sort = q.sort ?? (when === 'past' ? '-starts' : 'starts'); const page = Number(q.page ?? 1) || 1;
@@ -338,7 +338,7 @@ function BookingsList() {
   ];
   return (
     <>
-      <SeriesAdmin />
+      {section === 'bookings' && <SeriesAdmin />}{/* in «الحلقات» it has its own view */}
       <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
         <input type="search" aria-label="ابحث باسم الطالب أو المعلم أو الحلقة" placeholder="ابحث باسم الطالب أو المعلم أو الحلقة" value={text} onChange={(e) => setText(e.target.value)}
           style={{ flex: '1 1 240px', minHeight: 48, padding: '0 14px', borderRadius: 12, border: `1.5px solid ${color.borderInput}`, background: color.card, fontSize: 15 }} />

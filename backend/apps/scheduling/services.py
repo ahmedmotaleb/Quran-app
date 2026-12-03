@@ -161,6 +161,9 @@ def cancel(*, booking_id: int, by, reason: str = "", now: datetime | None = None
         b.save(update_fields=["status", "cancelled_at", "cancelled_by", "cancel_reason", "updated_at"])
         if not is_owner and reason != "rescheduled":
             transaction.on_commit(lambda: _notify_cancelled(b.pk))
+            from apps.core.activity import session_cancelled
+
+            session_cancelled(by, b.occurrence, ref=f"booking:{b.pk}")
             if not is_teacher:  # cancelled by the administration: the teacher is affected too
                 transaction.on_commit(lambda: _notify_teacher(b.pk, "booking_cancelled_by_admin", "ألغت الإدارة حجزًا في جدولك"))
         from .makeup import booking_cancelled
@@ -254,6 +257,10 @@ def cancel_occurrence(*, occurrence_id: int, by, reason: str, now: datetime | No
             transaction.on_commit(lambda pk=o.pk: _notify_teacher_session_cancelled(pk))
         # A Google-backed session: delete its Calendar event (attendees told) once the cancellation is committed.
         transaction.on_commit(lambda pk=o.pk: _cancel_google(pk))
+        if ids:
+            from apps.core.activity import session_cancelled
+
+            session_cancelled(by, o)
     return o, len(ids)
 
 

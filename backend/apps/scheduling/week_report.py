@@ -78,7 +78,7 @@ class AdminWeekSessions(APIView):
         qs = (SessionOccurrence.objects.filter(starts_at__gte=start, starts_at__lt=end)
               .filter(Q(bookings__isnull=False) | Q(series__isnull=False) | ~Q(creation_key="") | Q(circle__isnull=False))
               .distinct().select_related("teacher", "circle", "series")
-              .prefetch_related(Prefetch("bookings", queryset=Booking.objects.select_related("student").order_by("student__full_name")))
+              .prefetch_related(Prefetch("bookings", queryset=Booking.objects.select_related("student", "excuse").order_by("student__full_name")))
               .order_by("starts_at"))
         if str(p.get("teacher", "")).isdigit():
             qs = qs.filter(teacher_id=int(p["teacher"]))
@@ -111,7 +111,11 @@ class AdminWeekSessions(APIView):
                 "kind_label": SessionOccurrence.Kind(o.kind).label, "topic": TOPICS.get(o.topic, "") if o.topic else "", "title": o.title,
                 "circle": o.circle.name if o.circle_id else None, "weekly": o.series_id is not None,
                 "result": res, "result_label": RESULTS[res], "has_link": bool(o.meeting_url),
-                "students": [{"id": b.student_id, "name": b.student.full_name, "attendance": b.attendance} for b in booked],
+                # The excuse's status only (its reason can be personal and stays in «طلبات الاعتذار»).
+                "students": [{"id": b.student_id, "name": b.student.full_name, "attendance": b.attendance,
+                              "excuse": getattr(getattr(b, "excuse", None), "status", None)} for b in booked],
+                "cancel_reason": next((b.cancel_reason for b in o.bookings.all() if b.status == "cancelled" and b.cancel_reason), "")
+                if res == "cancelled" else "",
                 "attendance": {k: att[k] for k in ("present", "late", "absent", "excused", "unmarked")},
             })
         return Response({

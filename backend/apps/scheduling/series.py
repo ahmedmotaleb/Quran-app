@@ -271,6 +271,11 @@ def _cancel_future(rule: RecurringSessionRule, by, reason: str, now=None, *, aft
     Booking.objects.filter(occurrence_id__in=ids, status=Booking.Status.CONFIRMED).update(
         status=Booking.Status.CANCELLED, cancelled_at=now, cancelled_by=by, cancel_reason=reason[:200], updated_at=now)
     SessionOccurrence.objects.filter(pk__in=ids).update(status=SessionOccurrence.Status.CANCELLED, updated_at=now)
+    if ids:
+        from apps.core.activity import session_cancelled
+
+        first = SessionOccurrence.objects.select_related("teacher").get(pk=ids[0])
+        session_cancelled(by, first, ref=f"series:{rule.pk}:{now:%Y%m%d%H%M}", count=len(ids))
     return len(ids)
 
 

@@ -790,7 +790,7 @@ function TodayLive() {
               <span style={{ display: 'block', fontSize: 12, color: color.muted, marginTop: 2 }}>{o.title ? `${o.bookings.map((b) => b.student_name).join('، ')} · ` : ''}{o.kind === 'group' ? 'جماعية' : 'فردية'} · {o.bookings[0].assignment_title || 'بدون مهمة محددة'}{o.meeting_url ? ` · ${meetingProvider(o.meeting_url)?.label ?? ''}` : ''}</span>
             </span>
           </button>
-          {new Date(o.ends_at).getTime() > Date.now() && <JoinButton url={o.meeting_url} size={46} />}
+          {new Date(o.ends_at).getTime() > Date.now() && <JoinButton url={o.meeting_url} occurrence={o.id} size={46} />}
         </div>
       ))}
     </section>
@@ -882,7 +882,7 @@ function MeetingLink({ occ, url }: { occ: number; url: string }) {
       <span style={{ flex: 1, minWidth: 0, fontSize: 13, color: url ? color.primary : color.warnInk, display: 'flex', gap: 6, alignItems: 'center' }}>
         <Icon name="video" size={18} /> {url ? `رابط ${meetingProvider(url)?.label ?? 'الجلسة'} جاهز` : 'أضف رابط الجلسة ليتمكن الطالب من الدخول'}
       </span>
-      {url && <span style={{ flexBasis: '100%', display: 'flex' }}><JoinButton url={url} size={48} /></span>}
+      {url && <span style={{ flexBasis: '100%', display: 'flex' }}><JoinButton url={url} occurrence={occ} size={48} /></span>}
       <button onClick={() => { setV(url); setErr(null); setEdit(true); }} style={{ minHeight: 40, padding: '0 12px', borderRadius: 10, border: `1px solid ${color.borderStrong}`, background: color.card, color: color.primary, fontSize: 13, fontWeight: 700, cursor: 'pointer' }}>{url ? 'تغيير' : 'أضف الرابط'}</button>
     </div>
   );

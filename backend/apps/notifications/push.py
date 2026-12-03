@@ -59,6 +59,8 @@ GENERIC = [
     ("admin_teacher_request", ("الحلقة · الإدارة", "طلب اختيار معلم جديد بانتظار المراجعة.")),
     ("admin_teacher_pending", ("الحلقة · الإدارة", "معلم جديد بانتظار الاعتماد.")),
     ("admin_access", ("الحلقة · الإدارة", "تحديث على صلاحياتك في لوحة الإدارة.")),
+    ("admin_activity_weekly_report", ("الحلقة · الإدارة", "تقرير نشاط الأسبوع جاهز.")),
+    ("admin_activity", ("الحلقة · الإدارة", "تحديث جديد على نشاط الحلقة.")),
     ("admin", ("الحلقة · الإدارة", "تنبيه إداري جديد.")),
     ("student_assigned", ("الحلقة", "انضم طالب جديد إلى طلابك.")),
     ("student_moved", ("الحلقة", "تحديث قائمة الطلاب.")),
@@ -122,8 +124,8 @@ def configured() -> bool:
 
 # Notices for administrators (they open the admin portal). `admin_message` is a message FROM the administration to a
 # learner, so it is not one of them.
-ADMIN_KINDS = ("admin_teacher_request", "admin_teacher_pending", "admin_absence", "admin_access")
-ADMIN_SECTIONS = {"overview", "students", "teachers", "parents", "circles", "bookings", "excuses", "teacherRequests", "support", "admins"}
+ADMIN_KINDS = ("admin_teacher_request", "admin_teacher_pending", "admin_absence", "admin_access", "admin_activity")
+ADMIN_SECTIONS = {"overview", "students", "teachers", "parents", "circles", "bookings", "excuses", "teacherRequests", "support", "admins", "activity"}
 
 
 def payload_for(kind: str, link: str = "", notification_id: int | None = None, admin_section: str | None = None) -> dict:

@@ -7,16 +7,22 @@ import { Icon } from '@/components/Icon';
 import { inputStyle } from '@/components/ui';
 import { card } from '../AdminTables';
 import * as A from './api';
-import { chip, errMsg, smallBtn } from './ui';
+import { chip, errMsg, ReasonDialog, smallBtn } from './ui';
 import { teacherOptions } from './list';
-import { fmtTime } from '@/lib/time';
+import { deviceZone, time24 } from '@/lib/time';
+import { can, toast } from '../adminStore';
+import { SessionParticipantsDialog } from './Scheduling';
+import { CreateSessionDialog, EditSessionDialog } from './SessionDialogs';
 
-const TZ = 'Africa/Cairo';
+// Weeks are academy weeks (Saturday–Friday, Cairo); times are shown in this device's zone, 24-hour (owner request 3 Dec 2026).
+const TZ = deviceZone();
+const fmtTime = (iso: string, _tz?: string) => time24(iso);
 const TONE: Record<A.WeekResult, [string, string]> = {
   held: [color.sageTint, color.primary], absent: [color.dangerBg, color.dangerInk], unmarked: [color.warnBg, color.warnInk],
   empty: [color.sand, color.muted], in_progress: [color.goldTint, color.goldInk], upcoming: [color.sand, color.body], cancelled: [color.dangerBg, color.dangerInk],
 };
 const ATT: Record<string, string> = { present: 'حاضر', late: 'متأخر', absent: 'غائب', excused: 'غائب بعذر', '': 'لم يُسجَّل' };
+const EXCUSE: Record<string, string> = { pending: 'طلب اعتذار قيد المراجعة', approved: 'اعتذار مقبول', rejected: 'اعتذار مرفوض' };
 const FILTERS: [string, string][] = [['', 'الكل'], ['held', 'انعقدت'], ['unmarked', 'لم يُسجَّل الحضور'], ['absent', 'غياب الجميع'], ['cancelled', 'ملغاة'], ['upcoming', 'قادمة']];
 const dayKey = (iso: string) => new Intl.DateTimeFormat('en-CA', { timeZone: TZ }).format(new Date(iso));
 const dayTitle = (iso: string) => new Intl.DateTimeFormat('ar-EG', { timeZone: TZ, weekday: 'long', day: 'numeric', month: 'long' }).format(new Date(iso));
@@ -39,12 +45,15 @@ export function WeekSessions() {
   const [start, setStart] = useState(''); const [teacher, setTeacher] = useState(''); const [result, setResult] = useState('');
   const [d, setD] = useState<A.WeekReport | null>(null); const [err, setErr] = useState<string | null>(null); const [loading, setLoading] = useState(false);
   const [tOpts, setTOpts] = useState<[string, string][]>([]); const [open, setOpen] = useState<number | null>(null);
+  const [tick, setTick] = useState(0); const reload = () => setTick((t) => t + 1);
+  const [dlg, setDlg] = useState<null | { k: 'new' } | { k: 'edit' | 'people' | 'cancel'; s: A.WeekSession }>(null);
+  const manage = can('sessions.manage');
   useEffect(() => { teacherOptions().then(setTOpts).catch(() => setTOpts([])); }, []);
   useEffect(() => {
     let live = true; setLoading(true); setErr(null);
     A.weekSessions({ start, teacher, result }).then((x) => { if (live) setD(x); }).catch((e) => { if (live) setErr(errMsg(e)); }).finally(() => { if (live) setLoading(false); });
     return () => { live = false; };
-  }, [start, teacher, result]);
+  }, [start, teacher, result, tick]);
   const s = d?.summary;
   const tiles: [string, number | string, string][] = s ? [
     ['كل الجلسات', s.sessions, color.ink], ['انعقدت', s.held, color.primary], ['لم يُسجَّل الحضور', s.unmarked, color.warnInk],
@@ -71,7 +80,9 @@ export function WeekSessions() {
         <label htmlFor="wk-d" style={{ fontSize: 14, fontWeight: 700 }}>أسبوع يوم</label>
         <input id="wk-d" type="date" dir="ltr" value={start} onChange={(e) => setStart(e.target.value)} style={{ ...inputStyle(null, true), width: 'auto' }} />
         {d && d.results.length > 0 && <button onClick={() => exportCsv(d)} style={smallBtn()}><Icon name="download" size={16} /> تصدير (Excel)</button>}
+        {manage && <button onClick={() => setDlg({ k: 'new' })} style={{ ...smallBtn('primary'), marginInlineStart: 'auto' }}><Icon name="plus" size={16} /> جلسة جديدة</button>}
       </div>
+      <p style={{ margin: 0, fontSize: 12, color: color.muted }}>الأسبوع بتوقيت الأكاديمية (القاهرة)، والأوقات بتوقيت هذا الجهاز ({TZ}) بنظام 24 ساعة.</p>
       <div role="group" aria-label="النتيجة" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
         {FILTERS.map(([k, l]) => <button key={k} aria-pressed={result === k} onClick={() => setResult(k)} style={chip(result === k)}>{l}</button>)}
       </div>
@@ -117,14 +128,28 @@ export function WeekSessions() {
               </button>
               {open === x.id && (x.students.length ? (
                 <ul style={{ margin: 0, padding: 0, listStyle: 'none', display: 'flex', flexDirection: 'column', gap: 4 }}>
-                  {x.students.map((st) => <li key={st.id} style={{ display: 'flex', justifyContent: 'space-between', gap: 8, borderTop: `1px solid ${color.divider}`, paddingTop: 4, fontSize: 14 }}>
-                    <span>{st.name}</span><span style={{ color: st.attendance === 'absent' ? color.dangerInk : st.attendance ? color.primary : color.warnInk, fontWeight: 700 }}>{ATT[st.attendance] ?? st.attendance}</span></li>)}
+                  {x.students.map((st) => <li key={st.id} style={{ display: 'flex', justifyContent: 'space-between', gap: 8, borderTop: `1px solid ${color.divider}`, paddingTop: 4, fontSize: 14, flexWrap: 'wrap' }}>
+                    <span>{st.name}{st.excuse ? <span data-testid="excuse-status" style={{ marginInlineStart: 8, fontSize: 12, color: color.goldInk }}>· {EXCUSE[st.excuse]}</span> : null}</span>
+                    <span style={{ color: st.attendance === 'absent' ? color.dangerInk : st.attendance ? color.primary : color.warnInk, fontWeight: 700 }}>{ATT[st.attendance] ?? st.attendance}</span></li>)}
                 </ul>
               ) : <span style={{ fontSize: 13, color: color.muted }}>لا يوجد طلاب في هذه الجلسة.</span>)}
+              {open === x.id && x.cancel_reason ? <span style={{ fontSize: 13, color: color.dangerInk }}>سبب الإلغاء: {x.cancel_reason}</span> : null}
+              {open === x.id && manage && (x.result === 'upcoming' || x.result === 'in_progress') && (
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <button onClick={() => setDlg({ k: 'edit', s: x })} style={smallBtn()}>{x.result === 'upcoming' ? 'تغيير الموعد أو الرابط' : 'تعديل الرابط'}</button>
+                  <button onClick={() => setDlg({ k: 'people', s: x })} style={smallBtn()}>المشاركون</button>
+                  {x.result === 'upcoming' && <button onClick={() => setDlg({ k: 'cancel', s: x })} style={smallBtn('danger')}>إلغاء الجلسة</button>}
+                </div>
+              )}
             </article>
           ))}
         </div>
       ))}
+      {dlg?.k === 'new' && <CreateSessionDialog onClose={() => setDlg(null)} onDone={reload} />}
+      {dlg?.k === 'edit' && <EditSessionDialog s={{ id: dlg.s.id, starts_at: dlg.s.starts_at, minutes: dlg.s.minutes, title: dlg.s.title, started: dlg.s.result !== 'upcoming' }} onClose={() => setDlg(null)} onDone={reload} />}
+      {dlg?.k === 'people' && <SessionParticipantsDialog occurrence={dlg.s.id} onClose={() => setDlg(null)} onChanged={reload} />}
+      {dlg?.k === 'cancel' && <ReasonDialog title="إلغاء الجلسة" body={`تُلغى جلسة ${dlg.s.teacher.name} (${dayTitle(dlg.s.starts_at)} ${fmtTime(dlg.s.starts_at)}) ويُبلَّغ الطلاب. تبقى الحجوزات والسجل محفوظة.`}
+        ok="إلغاء الجلسة" onClose={() => setDlg(null)} run={async (r) => { await A.cancelSession(dlg.s.id, r); toast('أُلغيت الجلسة وأُبلغ الطلاب'); reload(); }} />}
     </section>
   );
 }

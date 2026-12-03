@@ -10,6 +10,10 @@ const errs = []; page.on('pageerror', (e) => errs.push(e.message));
 let fails = 0;
 const step = async (name, fn) => { try { await fn(); console.log('OK  ', name); } catch (e) { fails++; console.log('FAIL', name, e.message.split('\n')[0]); await page.screenshot({ path: `${out}/content-fail-${name.replace(/\W+/g, '_')}.png` }); } };
 const nav = (name) => page.getByRole('navigation', { name: 'التنقل في لوحة الإدارة' }).getByRole('button', { name: new RegExp(`^${name}`) }).click();
+const hub = async (tab, sub) => {   // «الحلقات» (owner request 3 Dec 2026): circles, lectures, schedule and bookings in one page
+  await nav('الحلقات'); await page.getByRole('tablist', { name: 'أقسام الحلقات' }).getByRole('tab', { name: tab, exact: true }).click();
+  if (sub) await page.getByRole('tab', { name: sub, exact: true }).click();
+};
 const dialog = () => page.getByRole('dialog').last();
 const api = async (method, path, token, data) => { const r = await page.request.fetch(BASE + 'api/v1/' + path, { method, data, headers: { Authorization: `Bearer ${token}` } }); return { status: r.status(), body: await r.json().catch(() => null) }; };
 const tokenFor = async (email) => (await (await page.request.post(BASE + 'api/v1/auth/login', { data: { email, password: 'halqa123', client: 'native' } })).json()).token;
@@ -20,7 +24,7 @@ await page.locator('#ad-email').fill('admin@halqa.app'); await page.locator('#ad
 await page.getByRole('button', { name: 'دخول' }).click(); await page.getByText(/بيانات حقيقية/).waitFor();
 
 await step('create a restricted course with a text lesson', async () => {
-  await nav('المحاضرات'); await page.getByRole('button', { name: 'دورة جديدة' }).click();
+  await hub('الحلقات', 'المحاضرات'); await page.getByRole('button', { name: 'دورة جديدة' }).click();
   await dialog().locator('#co-t').fill(CT); await dialog().locator('#co-tc').selectOption({ label: 'الأستاذ عبدالرحمن السالم' });
   await dialog().locator('#co-tp').selectOption('tajweed'); await dialog().getByRole('checkbox').check();
   await dialog().getByRole('button', { name: 'حفظ' }).click(); await dialog().getByText('لا توجد دروس بعد.').waitFor();
@@ -49,14 +53,14 @@ await step('only enrolled students can open the lesson', async () => {
   yousef = await tokenFor('yousef@halqa.app'); sara = await tokenFor('sara@halqa.app');
   if ((await api('GET', 'lessons', yousef)).body.some((l) => l.title === LT)) throw new Error('visible before enrollment');
   await dialog().getByRole('button', { name: 'تسجيل طالب' }).click(); await dialog().getByRole('button', { name: /يوسف أحمد/ }).click();
-  await settledReload(); await nav('المحاضرات'); await page.getByRole('button', { name: CT }).click(); await dialog().getByText('يوسف أحمد').waitFor();
+  await settledReload(); await hub('الحلقات', 'المحاضرات'); await page.getByRole('button', { name: CT }).click(); await dialog().getByText('يوسف أحمد').waitFor();
   const l = (await api('GET', 'lessons', yousef)).body.find((x) => x.title === LT); if (!l) throw new Error('enrolled student cannot see it');
   lessonId = l.id;
   if ((await api('GET', `lessons/${lessonId}`, sara)).status !== 404) throw new Error('other student can open it');
 });
 await step('ending the enrollment removes access, keeps the record', async () => {
   await dialog().getByRole('button', { name: 'إنهاء تسجيل يوسف أحمد' }).click(); await dialog().getByRole('button', { name: 'إنهاء التسجيل' }).click();
-  await settledReload(); await nav('المحاضرات'); await page.getByRole('button', { name: CT }).click(); await dialog().getByText('منسحب').waitFor();
+  await settledReload(); await hub('الحلقات', 'المحاضرات'); await page.getByRole('button', { name: CT }).click(); await dialog().getByText('منسحب').waitFor();
   if ((await api('GET', `lessons/${lessonId}`, yousef)).status !== 404) throw new Error('still accessible');
 });
 let qid = 0; let testId = 0;

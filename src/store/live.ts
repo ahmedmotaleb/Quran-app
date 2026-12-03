@@ -41,9 +41,18 @@ export function syncZone(): Promise<void> {
     .catch(() => { /* offline: tried again next time */ }).finally(() => { zoneSync = null; });
   return zoneSync;
 }
+// «نشاط المستخدمين» (owner request 3 Dec 2026): tell the server the app is in use when it opens or comes back to the
+// foreground, at most every 5 minutes. The minute poll below never sends it, so background use is not counted.
+let lastBeat = 0;
+const beat = () => {
+  const me = get().me;
+  if (!me || me.role === 'admin' || document.visibilityState !== 'visible' || Date.now() - lastBeat < 5 * 60_000) return;
+  lastBeat = Date.now();
+  E.activityBeat().catch(() => { lastBeat = 0; });
+};
 const pollInbox = () => { if (get().me && get().me?.role !== 'admin') void import('@/screens/common/Inbox').then((m) => m.refreshUnread()); };
 if (typeof document !== 'undefined') {
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && get().me) { void syncZone(); pollInbox(); } });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && get().me) { void syncZone(); pollInbox(); beat(); } });
   setInterval(pollInbox, 60000); // unread count + assignment changes, on every screen
 }
 
@@ -55,6 +64,7 @@ function applyUser(u: E.Me) {
     notif: { tasks: true, sessions: true, feedback: true, news: true, reminders: true, ...(u.notify_prefs ?? {}) },
     user: { ...s.user, name, first: stripTitle(u.full_name || u.email).split(' ')[0], email: u.email, level: u.level || '—', goal: u.daily_goal || '—' },
   }));
+  if (typeof document !== 'undefined') beat();   // signed in / app opened
 }
 
 /** Loads everything the student screens need. Failures leave an error flag the screens show. */
