@@ -111,6 +111,7 @@ urlpatterns = [
     path("teacher/occurrences", scheduling.TeacherOccurrences.as_view()),
     path("teacher/occurrences/<int:pk>/close", scheduling.TeacherOccurrenceClose.as_view()),
     path("teacher/occurrences/<int:pk>/meeting", scheduling.TeacherOccurrenceMeeting.as_view()),
+    path("teacher/occurrences/<int:pk>/joined", scheduling.TeacherOccurrenceJoined.as_view()),
     # Google Calendar + Meet (teacher-created sessions)
     path("teacher/integrations/google/status", gcal.GoogleStatus.as_view()),
     path("teacher/integrations/google/connect", gcal.GoogleConnect.as_view()),
@@ -216,3 +217,19 @@ urlpatterns += [path("admin/sessions/week", AdminWeekSessions.as_view())]
 from apps.accounts.social import urls as _social_urls  # noqa: E402
 
 urlpatterns += _social_urls()
+
+# «نشاط المستخدمين» and owner notices (owner request 3 Dec 2026).
+from apps.core import activity as _activity, owner_alerts as _owner_alerts  # noqa: E402
+
+urlpatterns += [
+    path("me/activity", _activity.Heartbeat.as_view()),
+    path("admin/activity/summary", _activity.AdminActivitySummary.as_view()),
+    path("admin/activity/users", _activity.AdminActivityUsers.as_view()),
+    path("admin/activity/users/<int:pk>", _activity.AdminUserActivity.as_view()),
+    path("admin/activity/alerts", _owner_alerts.AdminOwnerAlerts.as_view()),
+    path("admin/activity/reports", _owner_alerts.AdminWeeklyReports.as_view()),
+    path("admin/activity/reports/<str:week>", _owner_alerts.AdminWeeklyReports.as_view()),
+]
+from apps.scheduling.admin_sessions import urls as _admin_session_urls  # noqa: E402
+
+urlpatterns += _admin_session_urls()

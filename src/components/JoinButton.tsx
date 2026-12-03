@@ -9,14 +9,14 @@ import { useState } from 'react';
 import { color } from '@/theme/tokens';
 import { Icon } from '@/components/Icon';
 import { primaryBtn } from '@/components/ui';
-import { joinBooking } from '@/api/endpoints';
+import { joinBooking, teacherJoined } from '@/api/endpoints';
 import { ApiError } from '@/api/client';
 import { meetingProvider, openMeeting } from '@/lib/meeting';
 import { toast } from '@/store/store';
 
 type Props = { size?: number; reason?: string; light?: boolean } & (
   | { booking: number; canJoin: boolean; hasLink: boolean; url?: undefined }
-  | { url: string; booking?: undefined; canJoin?: undefined; hasLink?: undefined }
+  | { url: string; occurrence?: number; booking?: undefined; canJoin?: undefined; hasLink?: undefined }
 );
 
 export function JoinButton(p: Props) {
@@ -30,7 +30,11 @@ export function JoinButton(p: Props) {
 
   const go = async () => {
     setErr(null);
-    if (teacherUrl !== null) { if (!openMeeting(teacherUrl)) setErr('الرابط غير صالح.'); return; }
+    if (teacherUrl !== null) {
+      if (!openMeeting(teacherUrl)) { setErr('الرابط غير صالح.'); return; }
+      if ('occurrence' in p && p.occurrence) teacherJoined(p.occurrence).catch(() => { /* a measurement only */ });
+      return;
+    }
     setBusy(true);
     try {
       const r = await joinBooking(p.booking!);

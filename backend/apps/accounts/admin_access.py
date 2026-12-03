@@ -65,6 +65,7 @@ PERMISSIONS: dict[str, str] = {
     "support.manage": "الرد على طلبات الدعم وإسنادها وتغيير حالتها",
     # Reports
     "analytics.view": "عرض التقارير",
+    "activity.view": "عرض نشاط المستخدمين وتنبيهات المالك",
     "exports.create": "تصدير القوائم",
     # System
     "settings.view": "عرض الإعدادات",

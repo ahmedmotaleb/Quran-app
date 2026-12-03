@@ -33,7 +33,8 @@ class SettingsSerializer(serializers.ModelSerializer):
                   "open_signup", "session_reminders", "parent_weekly_report", "max_recording_seconds", "max_upload_mb", "review_intervals",
                   "waitlist_offer_hours", "makeup_enabled", "makeup_expiry_days", "makeup_granters",
                   "parent_report_weekday", "parent_report_hour", "parent_report_email",
-                  "slot_increment_minutes", "session_durations", "session_buffer_minutes", "teacher_reminder_hours", "updated_at"]
+                  "slot_increment_minutes", "session_durations", "session_buffer_minutes", "teacher_reminder_hours",
+                  "activity_retention_days", "owner_report_weekday", "owner_report_hour", "owner_digest_hour", "updated_at"]
         read_only_fields = ["updated_at"]
         extra_kwargs = {"cancel_hours": {"max_value": 168}, "booking_horizon_days": {"min_value": 1, "max_value": 90},
                         "booking_lead_minutes": {"max_value": 10080}, "max_recording_seconds": {"min_value": 30, "max_value": 3600},
@@ -42,7 +43,8 @@ class SettingsSerializer(serializers.ModelSerializer):
                         "excuse_deadline_minutes": {"max_value": 10080}, "waitlist_offer_hours": {"min_value": 1, "max_value": 72},
                         "makeup_expiry_days": {"min_value": 1, "max_value": 90}, "parent_report_weekday": {"max_value": 6},
                         "parent_report_hour": {"max_value": 23}, "session_buffer_minutes": {"max_value": 120},
-                        "teacher_reminder_hours": {"max_value": 336}}
+                        "teacher_reminder_hours": {"max_value": 336}, "activity_retention_days": {"min_value": 30, "max_value": 1825},
+                        "owner_report_weekday": {"max_value": 6}, "owner_report_hour": {"max_value": 23}, "owner_digest_hour": {"max_value": 23}}
 
     def validate_slot_increment_minutes(self, v):
         if v not in (15, 30):

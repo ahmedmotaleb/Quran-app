@@ -173,6 +173,9 @@ class SubmissionCreate(APIView):
                 raise
             return Response(services.submission_out(existing, request.user, request), status=200)
         audit("submission.created", actor=request.user, target=s, request=request, attempt=attempt)
+        from apps.core.activity import K, record
+
+        record(request.user, K.RECITATION, f"sub:{s.pk}")
         return Response(services.submission_out(_submissions(request.user).get(pk=s.pk), request.user, request), status=201)
 
 
@@ -216,6 +219,9 @@ class FeedbackCreate(APIView):
                                                          data={"submission": sid, "assignment": a.pk}))
             transaction.on_commit(lambda: _tell_guardians_feedback(student, sid))
         audit("feedback.created", actor=request.user, target=fb, request=request, decision=fb.decision)
+        from apps.core.activity import K, record
+
+        record(request.user, K.FEEDBACK, f"sub:{s.pk}")
         return Response(services.submission_out(_submissions(request.user).get(pk=s.pk), request.user, request), status=201)
 
 

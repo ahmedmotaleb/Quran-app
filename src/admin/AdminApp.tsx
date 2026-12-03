@@ -8,7 +8,8 @@ import { COUNTS_EVENT, adminLogin, adminRestore, can, canSection, goSection, sec
 import { LIVE, api, type ApiError } from '@/api/client';
 import * as LA from './live/api';
 const PeopleLive = lazy(() => import('./live/People'));
-const CirclesLive = lazy(() => import('./live/Scheduling').then((m) => ({ default: m.CirclesLive })));
+const CirclesHub = lazy(() => import('./live/CirclesHub'));
+const ActivityLive = lazy(() => import('./live/Activity'));
 const BookingsLive = lazy(() => import('./live/Scheduling').then((m) => ({ default: m.BookingsLive })));
 /** Non-people sections that run on the API in live mode. */
 const CoursesLive = lazy(() => import('./live/Content').then((m) => ({ default: m.CoursesLive })));
@@ -21,7 +22,7 @@ const ReportsLive = lazy(() => import('./live/Reports'));
 const SupportLive = lazy(() => import('./live/Support'));
 const AdhkarLive = lazy(() => import('./live/Adhkar'));
 const LIVE_OTHER: Partial<Record<Section, () => JSX.Element>> = {
-  settings: () => <SettingsLive />, admins: () => <AdminsLive />, excuses: () => <ExcusesLive />, teacherRequests: () => <TeacherRequestsLive />, reports: () => <ReportsLive />, support: () => <SupportLive />, adhkar: () => <AdhkarLive />, circles: () => <CirclesLive />, bookings: () => <BookingsLive />, lectures: () => <CoursesLive />, quizzes: () => <QuizzesLive />,
+  settings: () => <SettingsLive />, admins: () => <AdminsLive />, excuses: () => <ExcusesLive />, teacherRequests: () => <TeacherRequestsLive />, reports: () => <ReportsLive />, support: () => <SupportLive />, adhkar: () => <AdhkarLive />, circles: () => <CirclesHub />, bookings: () => <BookingsLive />, lectures: () => <CoursesLive />, activity: () => <ActivityLive />, quizzes: () => <QuizzesLive />,
 };
 
 /** Sections that run on the real API in live mode; the rest still show demo data (labelled). */
@@ -159,7 +160,8 @@ const TITLES: Record<Section, string> = {
   students: 'اعتماد حسابات الطلاب وربطهم بالمعلمين وأولياء الأمور',
   teachers: 'اعتماد المعلمين ومتابعة طلابهم وحلقاتهم',
   parents: 'ربط أولياء الأمور بأبنائهم؛ يرى كلٌّ منهم بيانات أبنائه فقط',
-  circles: 'الحلقات الجماعية ومواعيدها وسعتها',
+  circles: LIVE ? 'الحلقات والمحاضرات وجدول الأسبوع والحجوزات وطلبات الاعتذار في مكان واحد' : 'الحلقات الجماعية ومواعيدها وسعتها',
+  activity: 'من يستخدم الحلقة فعليًا: الدخول والنشاط والجلسات والحضور، وتنبيهات المالك والتقرير الأسبوعي',
   bookings: 'كل الحجوزات على المنصة بتوقيت القاهرة',
   lectures: 'مراجعة المحاضرات قبل نشرها للطلاب',
   quizzes: 'مراجعة الاختبارات قبل نشرها للطلاب',

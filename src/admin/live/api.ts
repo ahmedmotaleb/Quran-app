@@ -135,6 +135,7 @@ export interface Settings {
   max_recording_seconds: number; max_upload_mb: number; review_intervals: number[]; updated_at: string; sensitive: string[];
   waitlist_offer_hours: number; makeup_enabled: boolean; makeup_expiry_days: number; makeup_granters: 'teachers_admins' | 'admins';
   parent_report_weekday: number; parent_report_hour: number; parent_report_email: boolean;
+  activity_retention_days: number; owner_report_weekday: number; owner_report_hour: number; owner_digest_hour: number;
   teacher_reminder_hours: number;
 }
 export interface AuditRow { id: number; at: string; action: string; actor: string | null; target: string; data: Record<string, unknown> }
@@ -253,7 +254,8 @@ export type WeekResult = 'held' | 'absent' | 'unmarked' | 'empty' | 'in_progress
 export interface WeekSession {
   id: number; starts_at: string; ends_at: string; minutes: number; teacher: { id: number; name: string }; kind: 'individual' | 'group';
   kind_label: string; topic: string; title: string; circle: string | null; weekly: boolean; result: WeekResult; result_label: string; has_link: boolean;
-  students: { id: number; name: string; attendance: string }[]; attendance: Record<'present' | 'late' | 'absent' | 'excused' | 'unmarked', number>;
+  students: { id: number; name: string; attendance: string; excuse?: 'pending' | 'approved' | 'rejected' | null }[]; attendance: Record<'present' | 'late' | 'absent' | 'excused' | 'unmarked', number>;
+  cancel_reason?: string;
 }
 export interface WeekReport {
   week_start: string; week_end: string; prev: string; next: string; is_current: boolean;
@@ -263,3 +265,45 @@ export interface WeekReport {
 }
 export const weekSessions = (q: { start?: string; teacher?: string; result?: string }) =>
   api<WeekReport>('GET', `admin/sessions/week?${new URLSearchParams(Object.entries(q).filter(([, v]) => v) as [string, string][])}`);
+
+// Unified «الحلقات» (owner request 3 Dec 2026): admin-created sessions, edits, «السجل».
+export interface AdminSession { id: number; teacher: { id: number; name: string }; starts_at: string; ends_at: string; kind: 'individual' | 'group'; title: string; topic: string; status: string; meeting_url: string; students: { id: number; name: string }[] }
+export const createSession = (b: { teacher: number; students: number[]; kind?: string; starts_at: string; minutes: number; title?: string; meeting_url?: string; request_id: string }) =>
+  api<AdminSession>('POST', 'admin/sessions', b);
+export const editSession = (id: number, b: { starts_at?: string; minutes?: number; title?: string; meeting_url?: string }) => api<AdminSession>('PATCH', `admin/sessions/${id}`, b);
+export interface LogRow { id: number; at: string; action: string; label: string; actor: string | null; target: string; data: Record<string, unknown> }
+export const circlesLog = (p: { page?: number; action?: string }) => api<Page<LogRow>>('GET', `admin/circles/log?${qs(p as P)}`);
+
+// «نشاط المستخدمين» (owner request 3 Dec 2026). Every figure comes from the server (activity.view).
+export interface RoleCount { total: number; student: number; teacher: number; parent: number }
+export interface SessionStats {
+  scheduled: number; started: number; completed: number; missed: number; unconfirmed: number; cancelled: number; upcoming: number; empty: number;
+  attendance: Record<'present' | 'late' | 'absent' | 'excused' | 'unmarked', number>; attendance_rate: number | null; teaching_minutes_estimated: number;
+  teachers: { id: number; name: string; sessions: number; completed: number; minutes: number; missed: number; unconfirmed: number; cancelled: number }[];
+  students: { id: number; name: string; sessions: number; attended: number; absent: number }[];
+}
+export interface ActivitySummary {
+  from: string; to: string; dau: RoleCount; wau: RoleCount; mau: RoleCount; period_active: RoleCount;
+  registered_total: Record<Role, number>; new_registrations: Record<Role, number>; inactive: number; inactive_days: number;
+  sessions: SessionStats; notes: { teaching_minutes: string; completed: string };
+  trends?: { weeks: { week_start: string; active: number; completed: number; scheduled: number; registrations: number }[]; months: { month: string; active: number; completed: number; scheduled: number }[] };
+}
+export const activitySummary = (p: { from?: string; to?: string; trends?: string }) => api<ActivitySummary>('GET', `admin/activity/summary?${qs(p as P)}`);
+export interface ActivityRow { id: number; name: string; role: Role; status: AccountStatus; last_login: string | null; last_active: string | null; active_days: number; sessions: number; completed: number; missed: number; unconfirmed: number; upcoming: number; cancelled: number }
+export const activityUsers = (p: P) => api<Page<ActivityRow>>('GET', `admin/activity/users?${qs(p)}`);
+export const activityUsersCsv = (p: P) => apiDownload(`admin/activity/users?${qs({ ...p, export: 'csv' })}`, null, 'GET');
+export interface PersonActivity {
+  user: { id: number; name: string; role: Role }; last_login: string | null; last_active: string | null; active_days_30: number;
+  week: { from: string; sessions: number; completed: number; missed: number; unconfirmed: number; upcoming: number; cancelled: number };
+  month: { from: string; sessions: number; completed: number; missed: number; unconfirmed: number; upcoming: number; cancelled: number };
+  attendance_history: { starts_at: string; teacher: string; attendance: string }[]; recent: { at: string; kind: string; label: string }[];
+}
+export const personActivity = (id: number) => api<PersonActivity>('GET', `admin/activity/users/${id}`);
+export type AlertMode = 'immediate' | 'daily' | 'weekly' | 'off';
+export interface AlertPrefs { events: { event: string; label: string; mode: AlertMode; default: AlertMode }[]; modes: { value: AlertMode; label: string }[]; schedule: { weekday: number; hour: number; digest_hour: number; timezone: string; retention_days: number } }
+export const alertPrefs = () => api<AlertPrefs>('GET', 'admin/activity/alerts');
+export const saveAlertPrefs = (modes: Record<string, AlertMode>) => api<AlertPrefs>('PUT', 'admin/activity/alerts', { modes });
+export interface ReportTotals { active: number; active_teachers: number; active_students: number; new_users: number; scheduled: number; completed: number; cancelled: number; missed: number; unconfirmed: number; teaching_minutes_estimated: number; attendance_rate: number | null }
+export const weeklyReports = () => api<{ results: { week_start: string; generated_at: string; totals: ReportTotals }[]; next_at: string }>('GET', 'admin/activity/reports');
+export interface WeeklyReportFull { week_start: string; generated_at: string; from: string; to: string; totals: ReportTotals; previous: ReportTotals; change: Record<string, number | null>; teachers: SessionStats['teachers']; notes: Record<string, string> }
+export const weeklyReport = (week: string) => api<WeeklyReportFull>('GET', `admin/activity/reports/${week}`);

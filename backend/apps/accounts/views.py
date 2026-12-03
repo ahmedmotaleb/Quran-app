@@ -149,6 +149,9 @@ class RegisterView(APIView):
                                             gender=d["gender"])
             StudentProfile.objects.create(user=user)
             audit("user.registered", actor=user, target=user, request=request)
+            from .social import registered
+
+            registered(user)
         client = request.data.get("client", "web")
         return Response(_session_payload(request, user, client, request.data.get("device", "")), status=status.HTTP_201_CREATED)
 

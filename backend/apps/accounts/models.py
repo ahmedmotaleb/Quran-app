@@ -80,6 +80,8 @@ class User(AbstractBaseUser, PermissionsMixin):
     status_changed_at = models.DateTimeField(null=True, blank=True)
     is_staff = models.BooleanField(default=False)  # Django admin site access (ops only).
     date_joined = models.DateTimeField(default=dj_tz.now)
+    # The last time the person used HALQA in the foreground (apps/core/activity.py; updated at most every 5 minutes).
+    last_active_at = models.DateTimeField(null=True, blank=True, db_index=True)
     # Admin MFA (TOTP). The secret is server-side only; enabling requires confirming a code.
     mfa_secret = models.CharField(max_length=64, blank=True)
     mfa_enabled = models.BooleanField(default=False)

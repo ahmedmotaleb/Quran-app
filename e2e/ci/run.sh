@@ -62,6 +62,8 @@ reseed; SOON_CMD="bash e2e/ci/py.sh google_soon.py" run google-sessions
 reseed; STARTED_CMD="bash e2e/ci/py.sh series_started.py" run group-sessions
 # Social sign-in with the development stand-in identity provider (real state / binding / ID-token checks).
 reseed; run social-login
+# Unified «الحلقات», «نشاط المستخدمين», owner notices, weekly report, permissions, phone widths.
+reseed; bash e2e/ci/py.sh limited_admin.py; run circles-activity
 reseed; run phone-login
 reseed; run teacher-onboarding
 reseed; CIRCLE_CMD="bash e2e/ci/py.sh circle_for_teacher.py" run assigning

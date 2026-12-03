@@ -3,7 +3,7 @@
  * panel whose every action is a server call. The screen only changes after the server confirms.
  */
 import { nameOf } from '@/lib/names';
-import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { color, font } from '@/theme/tokens';
 import { FieldError, inputStyle, labelStyle, primaryBtn } from '@/components/ui';
 import { Icon } from '@/components/Icon';
@@ -34,6 +34,8 @@ const ST: Record<A.AccountStatus, { l: string; bg: string; fg: string }> = {
   suspended: { l: 'موقوف', bg: '#F5E1DC', fg: '#8E2F20' },
   archived: { l: 'مؤرشف', bg: '#E4E1DA', fg: '#45534E' },
 };
+
+const PersonActivity = lazy(() => import('./Activity').then((m) => ({ default: m.PersonActivity })));
 
 function Pill({ st }: { st: A.AccountStatus }) {
   const t = ST[st];
@@ -483,6 +485,7 @@ function PersonPanel({ id, onClose, onChanged, onDeleted }: { id: number; onClos
           <AvailabilityEditor io={availIo} toast={toast} readOnly={!can('sessions.manage')} />
         </Modal>}
 
+        {can('activity.view') && section('النشاط', <Suspense fallback={<p role="status" style={{ margin: 0, color: color.muted }}>جارٍ التحميل…</p>}><PersonActivity id={u.id} /></Suspense>)}
         {can('notifications.send') && section('الإشعارات على الأجهزة', <PushDevices id={u.id} />)}
 
         {u.role === 'student' && section('المعلمون', (<>

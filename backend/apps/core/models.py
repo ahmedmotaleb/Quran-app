@@ -70,6 +70,11 @@ class AppSettings(models.Model):
     max_upload_mb = models.PositiveSmallIntegerField(default=25)
     # Spaced-repetition intervals in days (product defaults, not a pedagogical guarantee).
     review_intervals = models.JSONField(default=list, blank=True)
+    # «نشاط المستخدمين» (owner request 3 Dec 2026): activity-log retention and the owner's report / digest times (Cairo).
+    activity_retention_days = models.PositiveSmallIntegerField(default=365)
+    owner_report_weekday = models.PositiveSmallIntegerField(default=4)   # Monday = 0 … Friday = 4
+    owner_report_hour = models.PositiveSmallIntegerField(default=20)
+    owner_digest_hour = models.PositiveSmallIntegerField(default=21)
     updated_at = models.DateTimeField(auto_now=True)
     updated_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
 
@@ -96,3 +101,63 @@ class SavedView(TimeStamped):
     class Meta:
         ordering = ["name"]
         constraints = [models.UniqueConstraint(fields=["owner", "section", "name"], name="saved_view_unique_name")]
+
+
+class ActivityEvent(models.Model):
+    """A meaningful thing a person did in HALQA (owner request 3 Dec 2026; apps/core/activity.py). Recorded by the
+    server where it happens (sign-in, the app in the foreground, a session joined, attendance, a recitation, feedback,
+    a cancellation, a registration), never by background requests, polls, push or scheduled jobs. One row per
+    (person, kind, Cairo day, reference): repeats the same day add nothing. Deleted after the retention period."""
+
+    class Kind(models.TextChoices):
+        LOGIN = "login", "تسجيل دخول"
+        ACTIVE = "active", "استخدام التطبيق"
+        REGISTERED = "registered", "إنشاء حساب"
+        SESSION_JOINED = "session_joined", "دخول جلسة"
+        SESSION_CANCELLED = "session_cancelled", "إلغاء جلسة"
+        ATTENDANCE = "attendance", "تسجيل حضور"
+        RECITATION = "recitation", "تسليم تلاوة"
+        FEEDBACK = "feedback", "تقييم معلم"
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="activity_events")
+    kind = models.CharField(max_length=24, choices=Kind.choices)
+    role = models.CharField(max_length=12)             # the role then (a promotion later does not rewrite history)
+    day = models.DateField()                            # Africa/Cairo calendar day
+    at = models.DateTimeField()
+    ref = models.CharField(max_length=40, blank=True, default="")   # e.g. "occ:12", "booking:7" (never content)
+
+    class Meta:
+        db_table = "core_activity_event"
+        constraints = [models.UniqueConstraint(fields=["user", "kind", "day", "ref"], name="activity_once_per_day")]
+        indexes = [models.Index(fields=["day", "kind"]), models.Index(fields=["user", "at"]), models.Index(fields=["at"])]
+
+
+class OwnerAlertPref(models.Model):
+    """How one administrator wants each owner notice: immediately, in the daily or weekly digest, or not at all."""
+
+    class Mode(models.TextChoices):
+        IMMEDIATE = "immediate", "فوري"
+        DAILY = "daily", "ملخص يومي"
+        WEEKLY = "weekly", "ملخص أسبوعي"
+        OFF = "off", "متوقف"
+
+    admin = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="owner_alert_prefs")
+    event = models.CharField(max_length=24)
+    mode = models.CharField(max_length=10, choices=Mode.choices)
+
+    class Meta:
+        db_table = "core_owner_alert_pref"
+        constraints = [models.UniqueConstraint(fields=["admin", "event"], name="owner_alert_once")]
+
+
+class WeeklyReport(models.Model):
+    """The owner's weekly activity report, once per week (Saturday–Friday, Cairo). The figures are stored as computed
+    at delivery so the report does not change later; `week_start` is unique (never two reports for a week)."""
+
+    week_start = models.DateField(unique=True)
+    generated_at = models.DateTimeField(auto_now_add=True)
+    data = models.JSONField(default=dict)
+
+    class Meta:
+        db_table = "core_weekly_report"
+        ordering = ["-week_start"]

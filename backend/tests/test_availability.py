@@ -107,6 +107,8 @@ def test_validation(world):
 
 def test_overnight_range_and_next_day_overlap(world):
     d = ahead(3)
+    if d.weekday() == 6:   # the test adds its own Sunday-night range below; start from another day
+        d = ahead(4)
     c = client_for(world.t1)
     r = add(c, d.weekday(), "22:00", "02:00")
     assert r.status_code == 201 and r.json()["overnight"] is True

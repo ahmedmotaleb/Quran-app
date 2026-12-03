@@ -132,14 +132,14 @@ export async function api<T>(method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE'
 }
 
 /** A POST that answers with a file (CSV export): returns the blob and the server's file name. */
-export async function apiDownload(path: string, body: unknown): Promise<{ blob: Blob; name: string }> {
+export async function apiDownload(path: string, body: unknown, method: 'POST' | 'GET' = 'POST'): Promise<{ blob: Blob; name: string }> {
   if (!LIVE) throw new ApiError(0, 'demo', 'وضع العرض التجريبي: لا يوجد خادم متصل.');
   await ensureCsrf();
   const h: Record<string, string> = { 'Content-Type': 'application/json', Accept: 'text/csv, application/json', ...portalHeaders() };
   if (csrf) h['X-CSRFToken'] = csrf;
   let res: Response;
   try {
-    res = await fetch(`${BASE}/api/v1/${path}`, { method: 'POST', headers: h, body: JSON.stringify(body), credentials: 'include' });
+    res = await fetch(`${BASE}/api/v1/${path}`, { method, headers: h, body: method === 'GET' ? undefined : JSON.stringify(body), credentials: 'include' });
   } catch { throw OFFLINE(); }
   if (!res.ok) {
     let data: Record<string, unknown> = {};

@@ -28,7 +28,8 @@ const LABEL: Record<string, string> = Object.fromEntries([...NUM.map(([k, l]) =>
   ['makeup_granters', 'من يمنح الجلسة التعويضية'], ['parent_report_weekday', 'يوم تقرير أولياء الأمور'], ['parent_report_hour', 'ساعة تقرير أولياء الأمور'],
   ['parent_report_email', 'إرسال التقرير بالبريد أيضًا'], ['slot_increment_minutes', 'الفاصل الزمني للمواعيد'],
   ['session_durations', 'مدد الجلسات المتاحة للمعلمين'], ['session_buffer_minutes', 'الحد الأدنى بين جلستين'],
-  ['teacher_reminder_hours', 'تذكير «اختر معلمك» للطلاب دون معلم']]);
+  ['teacher_reminder_hours', 'تذكير «اختر معلمك» للطلاب دون معلم'], ['owner_report_weekday', 'يوم التقرير الأسبوعي للمالك'],
+  ['owner_report_hour', 'ساعة التقرير الأسبوعي للمالك'], ['owner_digest_hour', 'ساعة الملخص اليومي للمالك'], ['activity_retention_days', 'مدة الاحتفاظ بسجل النشاط']]);
 const DURATIONS = [20, 30, 40, 45, 50, 60, 75, 90, 120];
 const WEEKDAYS = ['الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت', 'الأحد'];
 
@@ -175,6 +176,34 @@ function SettingsForm() {
           </div>
           {sw('parent_report_email', 'نسخة بالبريد بالأرقام نفسها (دون ملاحظات المعلم)')}
         </>}
+        {/* «نشاط المستخدمين» (owner request 3 Dec 2026): Cairo time, DST-aware; 24-hour. */}
+        <fieldset data-testid="owner-report-settings" style={{ border: `1px solid ${color.divider}`, borderRadius: 12, padding: 12, display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(200px,1fr))', gap: 14 }}>
+          <legend style={{ fontWeight: 800, padding: '0 6px' }}>تقارير المالك ونشاط المستخدمين (بتوقيت القاهرة)</legend>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <label htmlFor="st-owner_report_weekday" style={labelStyle}>{LABEL.owner_report_weekday}</label>
+            <select id="st-owner_report_weekday" value={v.owner_report_weekday} onChange={(e) => up({ owner_report_weekday: Number(e.target.value) })} style={inputStyle(err.owner_report_weekday)}>
+              {WEEKDAYS.map((d, i) => <option key={d} value={i}>{d}</option>)}
+            </select>
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <label htmlFor="st-owner_report_hour" style={labelStyle}>{LABEL.owner_report_hour}</label>
+            <select id="st-owner_report_hour" dir="ltr" value={v.owner_report_hour} onChange={(e) => up({ owner_report_hour: Number(e.target.value) })} style={inputStyle(err.owner_report_hour)}>
+              {Array.from({ length: 24 }, (_, h) => <option key={h} value={h}>{String(h).padStart(2, '0')}:00</option>)}
+            </select>
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <label htmlFor="st-owner_digest_hour" style={labelStyle}>{LABEL.owner_digest_hour}</label>
+            <select id="st-owner_digest_hour" dir="ltr" value={v.owner_digest_hour} onChange={(e) => up({ owner_digest_hour: Number(e.target.value) })} style={inputStyle(err.owner_digest_hour)}>
+              {Array.from({ length: 24 }, (_, h) => <option key={h} value={h}>{String(h).padStart(2, '0')}:00</option>)}
+            </select>
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <label htmlFor="st-activity_retention_days" style={labelStyle}>{LABEL.activity_retention_days}</label>
+            <select id="st-activity_retention_days" value={v.activity_retention_days} onChange={(e) => up({ activity_retention_days: Number(e.target.value) })} style={inputStyle(err.activity_retention_days)}>
+              {[...new Set([90, 180, 365, 730, v.activity_retention_days])].sort((a, b) => a - b).map((d) => <option key={d} value={d}>{d} يومًا</option>)}
+            </select>
+          </div>
+        </fieldset>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
           <label htmlFor="st-teacher_reminder_hours" style={labelStyle}>{LABEL.teacher_reminder_hours}</label>
           <select id="st-teacher_reminder_hours" value={v.teacher_reminder_hours} onChange={(e) => up({ teacher_reminder_hours: Number(e.target.value) })} style={inputStyle(err.teacher_reminder_hours)}>

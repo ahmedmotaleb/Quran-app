@@ -123,3 +123,14 @@ export function zonedToIso(date: string, time: string, tz: string): string {
   t = wall - offset(t);
   return new Date(t).toISOString();
 }
+
+/** Owner request (3 Dec 2026), admin «الحلقات» and «نشاط المستخدمين»: 24-hour «14:30» in the device's time zone. */
+export function time24(iso: string, tz: string = deviceZone()): string {
+  const w = wallClock(iso, tz);
+  return `${String(w.hour).padStart(2, '0')}:${String(w.minute).padStart(2, '0')}`;
+}
+/** «الخميس ٣ ديسمبر · 14:30» in the device's time zone. */
+export function dateTime24(iso: string, tz: string = deviceZone()): string {
+  const d = new Intl.DateTimeFormat('ar-EG', { timeZone: tz, weekday: 'long', day: 'numeric', month: 'long' }).format(new Date(iso));
+  return `${d} · ${time24(iso, tz)}`;
+}
