@@ -23,6 +23,9 @@ export const NAV_GROUPS: [string | null, NavItem[]][] = [
   ['الإدارة', [['activity', 'نشاط المستخدمين', 'chart'], ['reports', 'التقارير', 'chart'], ['subs', 'الاشتراكات', 'file'], ['admins', 'الإدارة والصلاحيات', 'shield'], ['settings', 'الإعدادات', 'settings']]],
 ];
 export const NAV: NavItem[] = NAV_GROUPS.flatMap(([, xs]) => xs);
+/** A section's name, including sections that are no longer menu entries (now tabs of «الحلقات»). */
+const MERGED: Partial<Record<Section, string>> = { lectures: 'المحاضرات', bookings: 'الجلسات والحجوزات' };
+export const sectionLabel = (k: Section): string => NAV.find((n) => n[0] === k)?.[1] ?? MERGED[k] ?? k;
 /** Live: no payments yet (no Subscriptions); demo: no admins, excuses, reports or support screens. */
 const shown = (k: Section) => (LIVE ? k !== 'subs' && canSection(k) : k !== 'admins' && k !== 'excuses' && k !== 'reports' && k !== 'support' && k !== 'teacherRequests' && k !== 'adhkar' && k !== 'activity');
 

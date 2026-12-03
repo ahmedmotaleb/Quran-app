@@ -109,7 +109,9 @@ await step('partial result: nothing changed is reported with the reason', async 
   await dialog().getByRole('button', { name: 'تم' }).click();
 });
 await step('bulk delete never removes content with history: published courses are refused with reasons', async () => {
-  await page.getByRole('navigation', { name: 'التنقل في لوحة الإدارة' }).getByRole('button', { name: /^المحاضرات/ }).click();
+  // «المحاضرات» is now a tab of «الحلقات»; its old address opens it (one history entry, so Back returns to Students).
+  await page.evaluate(() => { window.location.hash = '#/admin/lectures'; });
+  await page.getByRole('tab', { name: 'المحاضرات', exact: true, selected: true }).waitFor();
   await page.getByText('عرض 1–3 من 3').waitFor();
   await header().check();
   await bar().getByRole('button', { name: 'حذف المحدد' }).click();
