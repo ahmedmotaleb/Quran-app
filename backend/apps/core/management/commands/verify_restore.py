@@ -21,6 +21,7 @@ from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 from django.db.migrations.executor import MigrationExecutor
 from django.db import connection
+from django.db.models import Q
 from rest_framework.test import APIClient
 
 
@@ -103,8 +104,15 @@ class Command(BaseCommand):
             counts["quran_source"] = f"{src.slug} v{src.version} sha256 {src.sha256[:12]}…"
         else:
             checks["quran"] = "failed (no active source)"
-        bad_media = Submission.objects.exclude(media__state=MediaObject.State.VALIDATED).count()
-        checks["submission_media_metadata"] = "ok" if not bad_media else f"failed ({bad_media} submissions without a validated recording row)"
+        # Every submission keeps its recording row. The audio itself is deleted 48 hours after the teacher's review
+        # (purge_reviewed_recordings: the row stays, marked deleted), so a reviewed submission with a deleted
+        # recording is expected; anything else (missing row, unreviewed and deleted, rejected) is a failure.
+        purged = Q(media__state=MediaObject.State.DELETED, feedback__isnull=False)
+        bad_media = Submission.objects.exclude(Q(media__state=MediaObject.State.VALIDATED) | purged).count()
+        kept_without_audio = Submission.objects.filter(purged).count()
+        checks["submission_media_metadata"] = (
+            ("ok" + (f" ({kept_without_audio} reviewed recordings already deleted by the retention rule)" if kept_without_audio else ""))
+            if not bad_media else f"failed ({bad_media} submissions without a validated recording row)")
 
         ok = all(v.startswith(("ok", "skipped")) for v in checks.values())
         self.stdout.write(json.dumps({"ok": ok, "checks": checks, "counts": counts}, ensure_ascii=False, indent=1))
