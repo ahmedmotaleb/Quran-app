@@ -24,3 +24,11 @@ last entry.
 
 **Rollback:** `TRUSTED_PROXY_COUNT=0` restores keying on `REMOTE_ADDR`. That value is safe but coarse, because every
 client then shares the proxy's bucket.
+
+## M5 (part a) — no deploy step
+
+Wrong fresh-MFA codes now count toward the existing sign-in lockout (`LOGIN_LOCKOUT_FAILURES`, `LOGIN_LOCKOUT_MINUTES`).
+No new settings.
+
+**Skipped by owner decision: M5b, TOTP replay protection.** Codes remain valid for their ±30 s window and may be reused
+within it.
