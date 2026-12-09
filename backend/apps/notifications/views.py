@@ -109,7 +109,29 @@ class PushConfig(APIView):
                          "devices": PushSubscription.objects.filter(user=request.user, active=True).count()})
 
 
+def allowed_push_endpoint(ep: str) -> bool:
+    """An https URL on one of PUSH_ALLOWED_HOSTS (default port only): the server only ever POSTs to real push
+    services, never to an address a user typed (M4)."""
+    from urllib.parse import urlsplit
+
+    try:
+        u = urlsplit(ep)
+        host, port = (u.hostname or "").lower(), u.port
+    except ValueError:
+        return False
+    if u.scheme != "https" or not host or port not in (None, 443):
+        return False
+    for allowed in settings.PUSH_ALLOWED_HOSTS:
+        if allowed.startswith("*.") and host.endswith(allowed[1:]) and host != allowed[2:]:
+            return True
+        if host == allowed:
+            return True
+    return False
+
+
 class PushSubscriptions(APIView):
+    throttle_scope = "push_subscribe"
+
     def post(self, request):
         from apps.accounts.social import current_session
 
@@ -119,6 +141,14 @@ class PushSubscriptions(APIView):
         keys = request.data.get("keys") or {}
         if not ep.startswith("https://") or len(ep) > 1000 or not keys.get("p256dh") or not keys.get("auth"):
             raise ApiError("invalid", "تحقق من البيانات المُدخلة.", 400, {"endpoint": ["اشتراك غير صالح."]})
+        if not allowed_push_endpoint(ep):
+            msg = "خدمة الإشعارات في هذا المتصفح غير مدعومة. استخدم Chrome أو Edge أو Firefox أو Safari."
+            raise ApiError("push_service_not_allowed", msg, 400, {"endpoint": [msg]})
+        cap = settings.PUSH_MAX_DEVICES_PER_USER
+        if PushSubscription.objects.filter(user=request.user, active=True).exclude(endpoint=ep).count() >= cap:
+            msg = (f"وصلت إلى الحد الأقصى للأجهزة التي تستقبل الإشعارات ({cap}). أوقف الإشعارات على جهاز لم تعد تستخدمه "
+                   "أو تواصل مع إدارة الحلقة.")
+            raise ApiError("push_device_limit", msg, 400, {"endpoint": [msg]})
         device = str(request.headers.get("User-Agent", ""))[:120]
         # An endpoint belongs to one browser: if another account used it on a shared device, it moves to this one.
         # (Re)registering switches the device back on: a new subscription, or the same one after a failure.

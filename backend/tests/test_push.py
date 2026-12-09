@@ -9,7 +9,7 @@ from apps.notifications.services import notify
 from .conftest import client_for
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("commit_now")]
-SUB = {"endpoint": "https://push.example.test/abc", "keys": {"p256dh": "BPk3", "auth": "a1"}}
+SUB = {"endpoint": "https://fcm.googleapis.com/fcm/send/abc", "keys": {"p256dh": "BPk3", "auth": "a1"}}
 
 
 def key_pair():
@@ -129,7 +129,7 @@ def test_every_kind_in_use_has_generic_text_and_no_private_details(world, keys, 
 def test_logout_removes_this_devices_subscription(world, keys):
     c = client_for(world.s1)
     c.post("/api/v1/push/subscriptions", SUB, format="json")
-    other = {**SUB, "endpoint": "https://push.example.test/other"}
+    other = {**SUB, "endpoint": "https://fcm.googleapis.com/fcm/send/other"}
     c.post("/api/v1/push/subscriptions", other, format="json")
     assert c.post("/api/v1/auth/logout", {"push_endpoint": SUB["endpoint"]}, format="json").status_code == 204
     assert list(PushSubscription.objects.values_list("endpoint", flat=True)) == [other["endpoint"]]
@@ -175,3 +175,44 @@ def test_real_request_carries_the_urgency_header(world, keys, monkeypatch):
     ok, _ = push.send_one(sub, push.TEST, kind="test")
     h = {k.lower(): str(v) for k, v in sent.items()}
     assert ok and h.get("urgency") == "high" and h.get("ttl") == str(6 * 3600)
+
+
+# ---- M4: only real push services, a few devices per account ------------------------------------------------------------
+@pytest.mark.parametrize("ep", ["https://fcm.googleapis.com/fcm/send/x1", "https://updates.push.services.mozilla.com/wpush/v2/x1",
+                                "https://web.push.apple.com/QOx1", "https://wns2-par02p.notify.windows.com/w/?token=x1"])
+def test_major_push_services_are_accepted(world, keys, ep):
+    assert client_for(world.s1).post("/api/v1/push/subscriptions", {**SUB, "endpoint": ep}, format="json").status_code == 201
+
+
+@pytest.mark.parametrize("ep", ["https://evil.example/x", "https://fcm.googleapis.com.evil.example/x", "https://evil.example/fcm.googleapis.com/x",
+                                "https://fcm.googleapis.com:8443/x", "https://push.services.mozilla.com.evil.example/x", "https://169.254.169.254/x",
+                                "https://notify.windows.com.evil.example/x"])
+def test_other_hosts_are_refused_with_a_clear_400(world, keys, ep):
+    r = client_for(world.s1).post("/api/v1/push/subscriptions", {**SUB, "endpoint": ep}, format="json")
+    assert r.status_code == 400 and r.json()["code"] == "push_service_not_allowed"
+    assert "خدمة الإشعارات" in r.json()["message"]
+    assert not PushSubscription.objects.filter(endpoint=ep).exists()
+
+
+def test_allowed_hosts_are_configurable(world, keys, settings):
+    settings.PUSH_ALLOWED_HOSTS = ["push.example.test", "*.push.example.org"]
+    c = client_for(world.s1)
+    assert c.post("/api/v1/push/subscriptions", {**SUB, "endpoint": "https://push.example.test/a"}, format="json").status_code == 201
+    assert c.post("/api/v1/push/subscriptions", {**SUB, "endpoint": "https://eu.push.example.org/a"}, format="json").status_code == 201
+    assert c.post("/api/v1/push/subscriptions", {**SUB, "endpoint": "https://push.example.org/a"}, format="json").status_code == 400
+    assert c.post("/api/v1/push/subscriptions", SUB, format="json").status_code == 400          # FCM no longer listed
+
+
+def test_devices_per_account_are_capped(world, keys, settings):
+    settings.PUSH_MAX_DEVICES_PER_USER = 3
+    c = client_for(world.s1)
+    eps = [f"https://fcm.googleapis.com/fcm/send/d{i}" for i in range(4)]
+    for ep in eps[:3]:
+        assert c.post("/api/v1/push/subscriptions", {**SUB, "endpoint": ep}, format="json").status_code == 201
+    r = c.post("/api/v1/push/subscriptions", {**SUB, "endpoint": eps[3]}, format="json")
+    assert r.status_code == 400 and r.json()["code"] == "push_device_limit" and "3" in r.json()["message"]
+    assert c.post("/api/v1/push/subscriptions", {**SUB, "endpoint": eps[0]}, format="json").status_code == 201   # re-registering is fine
+    PushSubscription.objects.filter(endpoint=eps[1]).update(active=False)                                     # switched-off devices do not count
+    assert c.post("/api/v1/push/subscriptions", {**SUB, "endpoint": eps[3]}, format="json").status_code == 201
+    assert client_for(world.s2).post("/api/v1/push/subscriptions", {**SUB, "endpoint": "https://fcm.googleapis.com/fcm/send/s2"},
+                                     format="json").status_code == 201                                          # per account

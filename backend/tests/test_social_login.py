@@ -250,14 +250,14 @@ def test_sessions_list_end_one_and_end_others_including_their_push(world, settin
     from apps.notifications import push
 
     if push.configured():
-        b.post("/api/v1/push/subscriptions", {"endpoint": "https://push.example.test/b", "keys": {"p256dh": "k", "auth": "a"}}, format="json")
+        b.post("/api/v1/push/subscriptions", {"endpoint": "https://fcm.googleapis.com/fcm/send/b", "keys": {"p256dh": "k", "auth": "a"}}, format="json")
     else:
-        PushSubscription.objects.create(user=world.s1, endpoint="https://push.example.test/b", p256dh="k", auth="a",
+        PushSubscription.objects.create(user=world.s1, endpoint="https://fcm.googleapis.com/fcm/send/b", p256dh="k", auth="a",
                                         login_session=LoginSession.objects.get(pk=other["id"]))
     assert a.delete(f"/api/v1/me/sessions/{next(r for r in rows if r['current'])['id']}").json()["code"] == "current_session"
     assert a.delete(f"/api/v1/me/sessions/{other['id']}").status_code == 200
     assert b.get("/api/v1/me").status_code in (401, 403)                       # that device is signed out
-    assert not PushSubscription.objects.filter(endpoint="https://push.example.test/b").exists()   # and gets no more notices
+    assert not PushSubscription.objects.filter(endpoint="https://fcm.googleapis.com/fcm/send/b").exists()   # and gets no more notices
     c = APIClient()
     c.post("/api/v1/auth/login", {"identifier": world.s1.email, "password": PW}, format="json")
     tok = client_for(world.s1)                                                  # an app token
