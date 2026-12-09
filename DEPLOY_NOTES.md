@@ -112,9 +112,21 @@ secret `halqa-reminder-task-secret` given to `halqa` and `halqa-admin`). Check: 
    Cloud Console → Cloud Tasks → `halqa-push` shows the task, and logs show `push_tasks` followed by `push_dispatch`
    lines. Both phones receive it.
 
-UNVERIFIED: that `halqa-admin` runs as the same service account as `halqa`. If it does not, give its account
-`roles/cloudtasks.enqueuer` too. Otherwise the log shows `push_task_failed` and the hourly job sends the pushes up to
-an hour later.
+**Required: `halqa-admin` must be able to create Cloud Tasks.** Bulk messages are sent from the admin portal, so
+`halqa-admin` creates the tasks. It must run as the same service account as `halqa` (`halqa-run@<project>`, which
+`deploy/gcp-reminders.sh` gives `roles/cloudtasks.enqueuer` and access to the secret). Otherwise its own account
+needs both. Whether it does is UNVERIFIED. Check:
+```
+gcloud run services describe halqa --region europe-west1 --format 'value(spec.template.spec.serviceAccountName)'
+gcloud run services describe halqa-admin --region europe-west1 --format 'value(spec.template.spec.serviceAccountName)'
+```
+If the two differ (ADMIN_SA = the second value):
+```
+gcloud projects add-iam-policy-binding <project> --member "serviceAccount:$ADMIN_SA" --role roles/cloudtasks.enqueuer --condition None
+gcloud secrets add-iam-policy-binding halqa-reminder-task-secret --member "serviceAccount:$ADMIN_SA" --role roles/secretmanager.secretAccessor
+```
+Without this, the log shows `push_task_failed`, and the hourly job sends those pushes up to an hour late. Nothing is
+lost.
 
 Note for H1: `PUSH_TASKS_URL` uses the `run.app` address like `REMINDER_TASKS_URL`. If the `run.app` URL is ever closed
 (`TRUSTED_PROXY_COUNT=2`, see above), point both at the public domain first.
@@ -161,4 +173,10 @@ wait until old devices are removed automatically: a push to an uninstalled brows
 then deleted.
 
 **Rollback:** set `PUSH_MAX_DEVICES_PER_USER` high and add hosts to `PUSH_ALLOWED_HOSTS`, or revert the commit.
+
+## M6, M7, M8, M9 — no deploy step
+
+Query and lock changes only; no settings and no migrations.
+- **M7:** the app stops polling `/notifications/unread` while it is hidden. The first poll after it becomes visible
+  happens at once.
 
