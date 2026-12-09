@@ -221,6 +221,9 @@ REST_FRAMEWORK = {
         "push_receipt": env("THROTTLE_PUSH_RECEIPT", "120/min"),  # delivery receipts from phones' service workers (per IP)
         "diag": env("THROTTLE_DIAG", "60/hour"),  # client diagnostics (recording on real phones)  # new tickets and replies, per user
     },
+    # Proxies in front of the app that append to X-Forwarded-For (Cloud Run's front end: 1). The client address is the
+    # entry this many places from the right; anything a client writes further left is ignored. 0 = REMOTE_ADDR only.
+    "NUM_PROXIES": int(env("TRUSTED_PROXY_COUNT", "1") or 0),
     "EXCEPTION_HANDLER": "apps.core.exceptions.api_exception_handler",
     "DEFAULT_RENDERER_CLASSES": ["rest_framework.renderers.JSONRenderer"],
     "TEST_REQUEST_DEFAULT_FORMAT": "json",

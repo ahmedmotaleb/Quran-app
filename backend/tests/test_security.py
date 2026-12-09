@@ -169,3 +169,21 @@ def test_me_protected_fields_cannot_be_changed():
     u2.refresh_from_db()
     assert (u2.role, u2.status, u2.email, u2.mfa_enabled, u2.full_name) == (Role.STUDENT, AccountStatus.ACTIVE, "me-guard2@x.test", False, "اسم جديد")
     assert r.json()["role"] == "student"
+
+
+# ---- H1: the client address comes from the trusted proxy hop, never from what the client wrote ----------------
+def test_forged_forwarded_for_does_not_reset_the_throttle(db, client):
+    codes = [client.post("/api/v1/auth/password/forgot", {"email": f"nobody{i}@x.test"}, content_type="application/json",
+                         HTTP_X_FORWARDED_FOR=f"10.0.0.{i}, 203.0.113.7").status_code for i in range(7)]
+    assert codes[:5] == [200] * 5 and codes[-1] == 429
+
+
+def test_client_ip_uses_the_trusted_hop_and_ignores_garbage(rf, settings):
+    from apps.core.audit import client_ip
+
+    req = rf.get("/", HTTP_X_FORWARDED_FOR="1.2.3.4, 203.0.113.7", REMOTE_ADDR="169.254.1.1")
+    assert client_ip(req) == "203.0.113.7"
+    assert client_ip(rf.get("/", HTTP_X_FORWARDED_FOR="not-an-ip", REMOTE_ADDR="169.254.1.1")) == "169.254.1.1"
+    assert client_ip(None) is None
+    settings.REST_FRAMEWORK = {**settings.REST_FRAMEWORK, "NUM_PROXIES": 0}
+    assert client_ip(req) == "169.254.1.1"
