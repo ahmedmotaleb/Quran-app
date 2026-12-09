@@ -12,6 +12,13 @@ from .models import Assignment, AssignmentStatus
 from .serializers import AssignmentSerializer
 
 
+def _id_param(value: str, field: str) -> int:
+    """A record id from the query string; anything but plain digits is a 400, never a 500 (L1)."""
+    if not (value.isascii() and value.isdigit()):
+        raise ApiError("invalid", "تحقق من البيانات المُدخلة.", 400, {field: ["معرّف غير صالح."]})
+    return int(value)
+
+
 class AssignmentList(generics.ListCreateAPIView):
     """Students: own work. Teachers: work they assigned / for assigned students. Parents: linked children."""
 
@@ -40,7 +47,7 @@ class AssignmentList(generics.ListCreateAPIView):
         if p.get("status"):
             qs = qs.filter(status__in=p["status"].split(","))
         if p.get("student"):
-            qs = qs.filter(student_id=p["student"])
+            qs = qs.filter(student_id=_id_param(p["student"], "student"))
         return qs.order_by("due_at", "id")
 
     def perform_create(self, serializer):
@@ -108,7 +115,7 @@ class SubmissionList(APIView):
         qs = _submissions(request.user)
         p = request.query_params
         if p.get("assignment"):
-            qs = qs.filter(assignment_id=p["assignment"])
+            qs = qs.filter(assignment_id=_id_param(p["assignment"], "assignment"))
         if p.get("state") == "pending":
             qs = qs.filter(feedback__isnull=True)
         elif p.get("state") == "reviewed":

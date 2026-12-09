@@ -258,3 +258,13 @@ def test_client_ip_uses_the_trusted_hop_and_ignores_garbage(rf, settings):
     assert client_ip(None) is None
     settings.REST_FRAMEWORK = {**settings.REST_FRAMEWORK, "NUM_PROXIES": 0}
     assert client_ip(req) == "169.254.1.1"
+
+
+@pytest.mark.parametrize("url,param", [("/api/v1/assignments", "student"), ("/api/v1/submissions", "assignment")])
+def test_non_numeric_filters_are_a_400_not_a_500(world, url, param):
+    """L1: a malformed id in a list filter is a validation error, never an unhandled 500."""
+    c = client_for(world.t1)
+    for bad in ("abc", "1.5", "-1", "1 OR 1=1"):
+        r = c.get(url, {param: bad})
+        assert r.status_code == 400 and r.json()["code"] == "invalid", (bad, r.status_code)
+    assert c.get(url, {param: str(world.s1.pk)}).status_code == 200
