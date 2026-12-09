@@ -62,3 +62,89 @@ def test_due_reviews_are_still_generated_in_every_time_zone(world, tz):
     client_for(world.t1).get("/api/v1/assignments")
     assert Assignment.objects.filter(review_schedule=due).count() == 1
     assert Assignment.objects.filter(review_schedule=later).count() == 0
+
+
+# ---- M9: admin activity list and CSV export ------------------------------------------------------------------------------
+def old_person_sessions(user, start, end, now):
+    """The per-user implementation before M9, kept as the oracle for the batched counters."""
+    from collections import Counter
+
+    from apps.core.activity import _sessions
+    from apps.scheduling.models import Booking
+    from apps.scheduling.week_report import result_of
+
+    out = Counter()
+    if user.role == "teacher":
+        for o in _sessions(start, end, teacher_id=user.pk):
+            r = result_of(o, [b for b in o.bookings.all() if b.status == "confirmed"], now)
+            if r != "cancelled":
+                out["sessions"] += 1
+            out[{"held": "completed", "absent": "missed", "unmarked": "unconfirmed"}.get(r, r)] += 1
+    else:
+        for b in Booking.objects.filter(student=user, status="confirmed", occurrence__starts_at__gte=start, occurrence__starts_at__lt=end).exclude(
+                occurrence__status="cancelled").select_related("occurrence"):
+            out["sessions"] += 1
+            if b.occurrence.ends_at > now:
+                out["upcoming"] += 1
+            elif b.attendance in ("present", "late"):
+                out["completed"] += 1
+            elif b.attendance in ("absent", "excused"):
+                out["missed"] += 1
+            else:
+                out["unconfirmed"] += 1
+    return {k: out[k] for k in ("sessions", "completed", "missed", "unconfirmed", "upcoming", "cancelled")}
+
+
+def add_classes(n, start):
+    """n teachers, each with two students and a mix of held, missed, unmarked, cancelled and upcoming sessions."""
+    from apps.scheduling.models import Booking, SessionOccurrence
+
+    now = timezone.now().replace(microsecond=0)
+    for i in range(start, start + n):
+        t = make_user(f"ct{i}@x.test", role="teacher")
+        a, b = make_user(f"ca{i}@x.test"), make_user(f"cb{i}@x.test")
+        for k, (hours, att, status) in enumerate([(-50, {a: "present", b: "absent"}, "scheduled"), (-26, {a: "", b: ""}, "scheduled"),
+                                                  (-28, {a: "absent", b: "excused"}, "scheduled"), (-30, {a: "late"}, "cancelled"),
+                                                  (20, {a: "", b: ""}, "scheduled")]):
+            o = SessionOccurrence.objects.create(teacher=t, starts_at=now + timedelta(hours=hours), ends_at=now + timedelta(hours=hours, minutes=45),
+                                                 capacity=2, kind="group", status=status)
+            for s, v in att.items():
+                Booking.objects.create(occurrence=o, student=s, idempotency_key=f"c-{o.pk}-{s.pk}", attendance=v)
+
+
+def period():
+    from apps.core.activity import cairo_day
+
+    d = cairo_day()
+    return {"from": (d - timedelta(days=5)).isoformat(), "to": (d + timedelta(days=3)).isoformat()}
+
+
+def test_activity_export_and_list_queries_do_not_grow_with_users(world):
+    c = client_for(world.admin)
+    csv_q = lambda: c.get("/api/v1/admin/activity/users", {**period(), "export": "csv"})   # noqa: E731
+    page_q = lambda: c.get("/api/v1/admin/activity/users", period())                     # noqa: E731
+    add_classes(2, 0)
+    csv_q(), page_q()
+    small = (queries(csv_q), queries(page_q))
+    add_classes(10, 2)
+    large = (queries(csv_q), queries(page_q))
+    print(f"M9 queries (csv, page): 6+ users={small}, 30+ users={large}")
+    # never more with more users (fewer when a page has no teachers: that query is skipped). Before: (17, 17) -> (57, 24)
+    assert large[0] <= small[0] and large[1] <= small[1], (small, large)
+
+
+def test_batched_counters_match_the_per_user_oracle(world):
+    from apps.accounts.models import User
+    from apps.core.activity import _people_sessions, day_start
+
+    add_classes(3, 0)
+    p = period()
+    from datetime import date
+
+    a, b = date.fromisoformat(p["from"]), date.fromisoformat(p["to"])
+    now = timezone.now()
+    users = list(User.objects.filter(role__in=["student", "teacher", "parent"]).order_by("pk"))
+    rows = _people_sessions(users, day_start(a), day_start(b + timedelta(days=1)), now)
+    for u in users:
+        assert rows[u.pk] == old_person_sessions(u, day_start(a), day_start(b + timedelta(days=1)), now), u.email
+    assert any(r["completed"] for r in rows.values()) and any(r["missed"] for r in rows.values()) and any(r["upcoming"] for r in rows.values())
