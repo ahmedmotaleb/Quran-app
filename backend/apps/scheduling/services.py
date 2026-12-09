@@ -137,7 +137,8 @@ def book_any(*, student, target, **kw) -> tuple[Booking, bool]:
     return book_slot(student=student, token=str(target), **kw)
 
 
-def cancel(*, booking_id: int, by, reason: str = "", now: datetime | None = None) -> Booking:
+def cancel(*, booking_id: int, by, reason: str = "", now: datetime | None = None, rescheduling: bool = False) -> Booking:
+    """`rescheduling` is set only by reschedule(): never derived from request data."""
     now = now or timezone.now()
     cfg = AppSettings.load()
     with transaction.atomic():
@@ -148,7 +149,7 @@ def cancel(*, booking_id: int, by, reason: str = "", now: datetime | None = None
 
         if not (is_owner or is_teacher or acts_as_admin(by)):
             raise ApiError("not_found", "العنصر المطلوب غير موجود.", 404)
-        if is_owner and by.role == Role.STUDENT and reason != "rescheduled":
+        if is_owner and by.role == Role.STUDENT and not rescheduling:
             # Owner decision (23 Oct 2026): students never cancel; they send «طلب اعتذار» (apps/scheduling/excuses.py).
             raise ApiError("excuse_instead", "لا يمكن إلغاء الجلسة. إن لم تستطع الحضور فأرسل «طلب اعتذار».", 403)
         if b.status != Booking.Status.CONFIRMED:
@@ -159,7 +160,7 @@ def cancel(*, booking_id: int, by, reason: str = "", now: datetime | None = None
             raise ApiError("cancel_window", f"يمكن الإلغاء حتى {cfg.cancel_hours} ساعة قبل الموعد. تواصل مع معلمك.", 409)
         b.status, b.cancelled_at, b.cancelled_by, b.cancel_reason = Booking.Status.CANCELLED, now, by, reason[:200]
         b.save(update_fields=["status", "cancelled_at", "cancelled_by", "cancel_reason", "updated_at"])
-        if not is_owner and reason != "rescheduled":
+        if not is_owner and not rescheduling:
             transaction.on_commit(lambda: _notify_cancelled(b.pk))
             from apps.core.activity import session_cancelled
 
@@ -183,7 +184,7 @@ def reschedule(*, booking_id: int, new_occurrence_id, by, idempotency_key: str) 
             raise ApiError("not_found", "العنصر المطلوب غير موجود.", 404)
         if old.status != Booking.Status.CONFIRMED:
             raise ApiError("not_active", "هذا الحجز غير نشط.", 409)
-        cancel(booking_id=old.pk, by=by, reason="rescheduled")
+        cancel(booking_id=old.pk, by=by, reason="rescheduled", rescheduling=True)
         new, _ = book_any(student=by, target=new_occurrence_id, idempotency_key=idempotency_key, assignment=old.assignment, note=old.note)
         if new.rescheduled_from_id is None:
             new.rescheduled_from = old
