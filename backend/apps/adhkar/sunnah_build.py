@@ -74,7 +74,7 @@ def grade(c: str, h: dict) -> tuple[str, str] | None:
 
 
 def build(src: Path) -> tuple[list[dict], list[str]]:
-    books = {c: json.loads((src / f"ara-{c}.json").read_text()) for c in {r["collection"] for r in REFS}}
+    books = {c: json.loads((src / f"ara-{c}.json").read_text(encoding="utf-8")) for c in {r["collection"] for r in REFS}}
     rows, errors = [], []
     for r in REFS:
         c, num = r["collection"], str(r["number"])
@@ -103,5 +103,5 @@ if __name__ == "__main__":
         print("REFUSED", e)
     out = Path(__file__).parent / "data" / "sunnah_adhkar.json"
     out.write_text(json.dumps({"source": "github.com/fawazahmed0/hadith-api (Unlicense), text copied verbatim", "entries": rows},
-                              ensure_ascii=False, indent=1) + "\n")
+                              ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     print(len(rows), "entries →", out)
