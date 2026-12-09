@@ -389,6 +389,7 @@ class AdminActivityUsers(APIView):
         if request.query_params.get("export") == "csv":
             require(request.user, "exports.create")
             from apps.core.audit import audit
+            from apps.core.csvsafe import safe_row
 
             buf = io.StringIO()
             w = csv.writer(buf)
@@ -396,8 +397,8 @@ class AdminActivityUsers(APIView):
             n = 0
             for u in qs[:5000]:
                 r = person_row(u, a, b, now)
-                w.writerow([r["name"], _role_ar(r["role"]), r["last_login"] or "", r["last_active"] or "", r["active_days"], r["sessions"],
-                            r["completed"], r["missed"], r["unconfirmed"]])
+                w.writerow(safe_row([r["name"], _role_ar(r["role"]), r["last_login"] or "", r["last_active"] or "", r["active_days"],
+                                     r["sessions"], r["completed"], r["missed"], r["unconfirmed"]]))
                 n += 1
             audit("admin.activity_exported", actor=request.user, request=request, rows=n, period=f"{a}..{b}")
             resp = HttpResponse("﻿" + buf.getvalue(), content_type="text/csv; charset=utf-8")

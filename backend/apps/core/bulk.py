@@ -341,9 +341,9 @@ def _cell(v) -> str:
         return v.astimezone(CAIRO).strftime("%Y-%m-%d %H:%M")
     if isinstance(v, date):
         return v.isoformat()
-    v = str(v)
-    # Spreadsheet formula injection: a cell that starts with = + - @ (or a tab/CR) is kept as text.
-    return "'" + v if v[:1] in ("=", "+", "-", "@", "\t", "\r") else v
+    from .csvsafe import safe_text
+
+    return safe_text(v)
 
 
 class AdminBulkExport(APIView):

@@ -319,3 +319,12 @@ def test_data_is_preserved(world):
     assert list(Booking.objects.values_list("pk", "status", "attendance")) == before
     o.refresh_from_db()
     assert o.status == "scheduled"
+
+
+def test_csv_export_keeps_formula_like_names_as_text(world):
+    """M2: the activity export applies the same CSV-injection rule as the other exports."""
+    world.s1.full_name = "@SUM(1+1)"
+    world.s1.save(update_fields=["full_name"])
+    activity.record(world.s1, K.ACTIVE)
+    body = client_for(world.admin).get("/api/v1/admin/activity/users", {"export": "csv"}).content.decode("utf-8-sig")
+    assert "'@SUM(1+1)" in body and "\n@SUM" not in body
