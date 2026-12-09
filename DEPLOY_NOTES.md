@@ -151,15 +151,17 @@ and e2e tests read (`configured`, `ready`, `imported`, `alarm`, `smtp`, `quran_f
 
 ## M4 — push subscriptions: allowlisted services and a device cap (three optional env vars)
 
-New registrations (`POST /api/v1/push/subscriptions`) are accepted only when:
+Rules for new registrations (`POST /api/v1/push/subscriptions`):
 
 - The endpoint is https on the default port, on a host in `PUSH_ALLOWED_HOSTS`. The default is
   `fcm.googleapis.com,*.push.services.mozilla.com,web.push.apple.com,*.notify.windows.com`: Chrome, Edge, Samsung
   Internet and Opera on Android use FCM; Firefox uses Mozilla; Safari and iOS home-screen apps use Apple; Edge on
   Windows uses WNS. Otherwise the answer is 400 `push_service_not_allowed`, and the app shows the Arabic reason under
   the button.
-- The account has fewer than `PUSH_MAX_DEVICES_PER_USER` (default 10) **active** devices. Re-registering a device it
-  already has always works. Otherwise the answer is 400 `push_device_limit`.
+- At most `PUSH_MAX_DEVICES_PER_USER` (default 10) **active** devices per account. A new device is always accepted.
+  When the account is at the limit, the device used longest ago is switched off: its last successful push, or its
+  registration date if it was never used. It shows in the admin device list as «أُوقف: حلّ محله جهاز أحدث», and it
+  comes back if that browser registers again. Re-registering a device the account already has switches nothing off.
 - Registering or removing a device is throttled per user: `THROTTLE_PUSH_SUBSCRIBE`, default `30/hour`.
 
 Existing subscriptions are not touched. A device on a service outside the list keeps working until it re-registers.
@@ -167,10 +169,6 @@ Existing subscriptions are not touched. A device on a service outside the list k
 UNVERIFIED: browsers outside that list. If users report «خدمة الإشعارات في هذا المتصفح غير مدعومة», look for
 `push_service_not_allowed` in the request logs. The endpoint host is not logged, so ask which browser the user has, and
 add its push host to `PUSH_ALLOWED_HOSTS` (comma-separated; `*.example.com` covers subdomains).
-
-Known limit: users can switch off only *this* device in the app. A user with 10 active devices on a new phone must
-wait until old devices are removed automatically: a push to an uninstalled browser gets 404/410, and the device is
-then deleted.
 
 **Rollback:** set `PUSH_MAX_DEVICES_PER_USER` high and add hosts to `PUSH_ALLOWED_HOSTS`, or revert the commit.
 

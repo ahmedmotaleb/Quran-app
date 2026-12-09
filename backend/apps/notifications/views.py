@@ -154,11 +154,17 @@ class PushSubscriptions(APIView):
         if not allowed_push_endpoint(ep):
             msg = "خدمة الإشعارات في هذا المتصفح غير مدعومة. استخدم Chrome أو Edge أو Firefox أو Safari."
             raise ApiError("push_service_not_allowed", msg, 400, {"endpoint": [msg]})
-        cap = settings.PUSH_MAX_DEVICES_PER_USER
-        if PushSubscription.objects.filter(user=request.user, active=True).exclude(endpoint=ep).count() >= cap:
-            msg = (f"وصلت إلى الحد الأقصى للأجهزة التي تستقبل الإشعارات ({cap}). أوقف الإشعارات على جهاز لم تعد تستخدمه "
-                   "أو تواصل مع إدارة الحلقة.")
-            raise ApiError("push_device_limit", msg, 400, {"endpoint": [msg]})
+        # At most PUSH_MAX_DEVICES_PER_USER active devices (M4): a new one switches off the one used longest ago (last
+        # successful push, else when it was registered). Switched off, not deleted: it comes back if that browser
+        # registers again. Re-registering a device the account already has switches nothing off.
+        from django.db.models.functions import Coalesce
+
+        others = PushSubscription.objects.filter(user=request.user, active=True).exclude(endpoint=ep)
+        extra = others.count() - (settings.PUSH_MAX_DEVICES_PER_USER - 1)
+        if extra > 0:
+            oldest = list(others.annotate(used=Coalesce("last_success_at", "created_at")).order_by("used", "pk")
+                          .values_list("pk", flat=True)[:extra])
+            PushSubscription.objects.filter(pk__in=oldest).update(active=False, last_failure="replaced")
         device = str(request.headers.get("User-Agent", ""))[:120]
         # An endpoint belongs to one browser: if another account used it on a shared device, it moves to this one.
         # (Re)registering switches the device back on: a new subscription, or the same one after a failure.

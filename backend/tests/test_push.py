@@ -203,16 +203,31 @@ def test_allowed_hosts_are_configurable(world, keys, settings):
     assert c.post("/api/v1/push/subscriptions", SUB, format="json").status_code == 400          # FCM no longer listed
 
 
-def test_devices_per_account_are_capped(world, keys, settings):
+def test_a_new_device_over_the_cap_replaces_the_least_recently_used(world, keys, settings):
+    """M4: at PUSH_MAX_DEVICES_PER_USER active devices, a new one is accepted and the device used longest ago (last
+    successful push, else when it was registered) is switched off."""
+    from datetime import timedelta
+
+    from django.utils import timezone
+
     settings.PUSH_MAX_DEVICES_PER_USER = 3
     c = client_for(world.s1)
-    eps = [f"https://fcm.googleapis.com/fcm/send/d{i}" for i in range(4)]
+    eps = [f"https://fcm.googleapis.com/fcm/send/d{i}" for i in range(5)]
     for ep in eps[:3]:
         assert c.post("/api/v1/push/subscriptions", {**SUB, "endpoint": ep}, format="json").status_code == 201
+    now = timezone.now()
+    PushSubscription.objects.filter(endpoint=eps[0]).update(last_success_at=now - timedelta(minutes=1))   # used just now
+    PushSubscription.objects.filter(endpoint=eps[1]).update(last_success_at=now - timedelta(days=30))     # used long ago
+    PushSubscription.objects.filter(endpoint=eps[2]).update(created_at=now - timedelta(days=2))           # never used, newer
     r = c.post("/api/v1/push/subscriptions", {**SUB, "endpoint": eps[3]}, format="json")
-    assert r.status_code == 400 and r.json()["code"] == "push_device_limit" and "3" in r.json()["message"]
-    assert c.post("/api/v1/push/subscriptions", {**SUB, "endpoint": eps[0]}, format="json").status_code == 201   # re-registering is fine
-    PushSubscription.objects.filter(endpoint=eps[1]).update(active=False)                                     # switched-off devices do not count
-    assert c.post("/api/v1/push/subscriptions", {**SUB, "endpoint": eps[3]}, format="json").status_code == 201
+    assert r.status_code == 201
+    active = set(PushSubscription.objects.filter(user=world.s1, active=True).values_list("endpoint", flat=True))
+    assert active == {eps[0], eps[2], eps[3]}                                       # d1 (oldest use) switched off, not deleted
+    assert PushSubscription.objects.filter(endpoint=eps[1], active=False).exists()
+    PushSubscription.objects.filter(endpoint=eps[2]).update(created_at=now - timedelta(days=60))          # now the oldest
+    assert c.post("/api/v1/push/subscriptions", {**SUB, "endpoint": eps[4]}, format="json").status_code == 201
+    assert set(PushSubscription.objects.filter(user=world.s1, active=True).values_list("endpoint", flat=True)) == {eps[0], eps[3], eps[4]}
+    assert c.post("/api/v1/push/subscriptions", {**SUB, "endpoint": eps[0]}, format="json").status_code == 201   # re-registering
+    assert PushSubscription.objects.filter(user=world.s1, active=True).count() == 3                       # switches nothing off
     assert client_for(world.s2).post("/api/v1/push/subscriptions", {**SUB, "endpoint": "https://fcm.googleapis.com/fcm/send/s2"},
-                                     format="json").status_code == 201                                          # per account
+                                     format="json").status_code == 201                                     # per account
