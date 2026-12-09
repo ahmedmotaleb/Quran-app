@@ -228,6 +228,8 @@ Names are user-controlled:
 
 **Test.** Create a teacher named `=1+1` and a student named `@SUM(1)`. Both exported CSVs contain `'=1+1` and `'@SUM(1)`.
 
+**Phase 2 addition (independent review).** A third, browser-built export was missed here: «جلسات الأسبوع» (`src/admin/live/WeekSessions.tsx`), which writes teacher and student names and session titles. It now uses `src/lib/csv.ts`, which applies the same rule, with the unit test `e2e/csv.test.mjs`.
+
 ---
 
 ### M3 — Public `/api/ready` is costly and discloses configuration (confirmed in code)
