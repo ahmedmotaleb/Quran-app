@@ -24,8 +24,12 @@ class AssignmentList(generics.ListCreateAPIView):
 
         from . import reviews
         ids = visible_student_ids(request.user)
-        for st in (User.objects.filter(pk__in=ids) if ids is not None else []):
-            reviews.ensure_due(st)
+        if ids:
+            # One query for the students who may have a review to generate (M6): due by the latest local date
+            # anywhere (UTC + 1 day covers UTC+14) and no review task still open. ensure_due re-checks each one's own
+            # local "today", so this only narrows who is looked at.
+            for st in User.objects.filter(pk__in=reviews.students_possibly_due(ids)):
+                reviews.ensure_due(st)
         return super().list(request, *args, **kwargs)
 
     def get_queryset(self):
