@@ -177,6 +177,24 @@ Deployment settings make this worse:
 - The internal endpoint delivers them and rejects calls without the secret.
 - `deliver()` with 3 devices takes about one sleep, not three.
 
+**Phase 2 outcome (owner chose option (a), falling back to (b) when not configured).**
+- One user's devices are sent in parallel (`push.send_many`, `PUSH_PARALLEL_DEVICES`, default 8).
+- With `PUSH_TASKS_URL` set, a bulk message hands its pushes to Cloud Tasks (`apps/notifications/dispatch.py`, endpoint
+  `/api/v1/internal/push-dispatch`). If a task can't be created, the hourly `push_retry` job sends them. Without it,
+  the pushes are sent in the request, as option (b).
+- Other fan-out paths (`cancel_occurrence`, `notify_attendance`, `_notify_booked`, `send_due`) get the
+  parallel-device improvement only. They still send in the request (open item).
+
+**Benchmark** (local, `webpush` mocked at 0.2 s per call; measures the request path, not real push services):
+
+| Case | Before | After |
+|---|---|---|
+| One user, 4 devices | 0.89 s | 0.25 s |
+| Bulk message to 10 users, no Cloud Tasks | 3.50 s | 2.86 s |
+| Bulk message to 10 users, Cloud Tasks mode (request time) | 3.50 s | 0.14 s |
+
+Real push-service latency remains UNVERIFIED.
+
 ---
 
 ### M1 — Student can cancel bookings by sending `reason="rescheduled"` (confirmed in code)

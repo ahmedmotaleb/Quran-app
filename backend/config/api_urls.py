@@ -189,6 +189,7 @@ urlpatterns = [
     path("push/test", notifications.PushSelfTest.as_view()),
     path("push/receipt", notifications.PushReceipt.as_view()),
     path("internal/session-reminders", scheduling_views.InternalSessionReminders.as_view()),
+    path("internal/push-dispatch", notifications.InternalPushDispatch.as_view()),
     path("push/rotate", notifications.PushRotate.as_view()),
     # «الأذكار والأدعية»
     path("adhkar", adhkar.AdhkarList.as_view()),

@@ -8,9 +8,12 @@ from .models import Notification
 log = logging.getLogger(__name__)
 
 
-def notify(recipient, kind: str, title: str, body: str = "", *, link: str = "", dedupe: str, data: dict | None = None) -> Notification | None:
+def notify(recipient, kind: str, title: str, body: str = "", *, link: str = "", dedupe: str, data: dict | None = None,
+           defer_push: bool = False) -> Notification | None:
     """Create an in-app notification once per (recipient, dedupe). Call it after commit (transaction.on_commit) so a
-    failed notification can never roll back the booking/grade that caused it. Failures never break the caller."""
+    failed notification can never roll back the booking/grade that caused it. Failures never break the caller.
+    `defer_push`: leave the push `pending` for the caller to hand to dispatch.dispatch() with the others of a bulk
+    send (H2); the hourly push_retry job is the safety net."""
     try:
         with transaction.atomic():
             n = Notification.objects.create(recipient=recipient, kind=kind, title=title, body=body[:500], link=link,
@@ -22,7 +25,8 @@ def notify(recipient, kind: str, title: str, body: str = "", *, link: str = "", 
         return None
     # The phone is told only once the surrounding transaction has COMMITTED (never for an action that rolls back).
     # Outside a transaction this runs at once. A crash before it runs leaves the notice `pending` for the hourly job.
-    transaction.on_commit(lambda: _push(n.pk))
+    if not defer_push:
+        transaction.on_commit(lambda: _push(n.pk))
     return n
 
 

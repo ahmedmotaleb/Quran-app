@@ -253,6 +253,12 @@ ANDROID_CERT_SHA256 = [x.strip().upper() for x in (env("ANDROID_CERT_SHA256", ""
 REMINDER_TASKS_QUEUE = env("REMINDER_TASKS_QUEUE", "")
 REMINDER_TASKS_URL = env("REMINDER_TASKS_URL", "")
 REMINDER_TASKS_SECRET = env("REMINDER_TASKS_SECRET", "")
+# Bulk push fan-out (H2; apps/notifications/dispatch.py). PUSH_TASKS_URL = https://<service>/api/v1/internal/push-dispatch
+# turns on Cloud Tasks delivery (queue: PUSH_TASKS_QUEUE, else REMINDER_TASKS_QUEUE; secret: REMINDER_TASKS_SECRET).
+# Empty: pushes are sent in the request. PUSH_PARALLEL_DEVICES: one user's devices sent at once.
+PUSH_TASKS_URL = env("PUSH_TASKS_URL", "")
+PUSH_TASKS_QUEUE = env("PUSH_TASKS_QUEUE", "")
+PUSH_PARALLEL_DEVICES = int(env("PUSH_PARALLEL_DEVICES", "8") or 8)
 VAPID_SUBJECT = env("VAPID_SUBJECT", "") or (APP_URL or "mailto:admin@example.invalid")
 
 # Admin accounts must have two-step verification before using admin APIs (default on in staging/production).

@@ -183,6 +183,9 @@ class Action:
     # Raise ApiError for an invalid parameter (e.g. a teacher who is not approved).
     params: Callable[[dict, Any], dict] | None = None
     audit_keys: tuple[str, ...] = ()        # which validated params go into the audit event (ids, titles; no free text)
+    # Once after all records, with the validated params and the ids that succeeded (e.g. one push dispatch for a bulk
+    # message). Its failure is logged and never changes the result.
+    finish: Callable[[dict, list], None] | None = None
 
 
 @dataclass
@@ -285,6 +288,11 @@ class AdminBulkAction(APIView):
                 results.append({"id": pk, "label": label, "outcome": "failed", "code": "unexpected",
                                 "message": f"تعذر إكمال الإجراء. رقم الطلب: {rid}"})
 
+        if act.finish and done:
+            try:
+                act.finish(params, done)
+            except Exception:  # noqa: BLE001
+                log.exception("bulk_finish_failed", extra={"resource": res.label, "action": name})
         audit(f"admin.bulk_{name}", actor=request.user, request=request, resource=res.label, mode=mode, requested=requested,
               success=len(done), skipped=len(skipped), failed=failed, ids=done[:1000], filter=_jsonable(filt), reason=reason,
               params=_jsonable({k: _plain(params[k]) for k in act.audit_keys if k in params}) or None)

@@ -72,3 +72,52 @@ to the cache's 5-minute default.
 
 **Skipped by owner decision: M5b, TOTP replay protection.** Codes remain valid for their ±30 s window and may be reused
 within it.
+
+## H2 — Web Push fan-out (two optional env vars; Cloud Tasks mode is off until configured)
+
+What changes with no configuration:
+
+- One user's devices are now sent to in parallel, at most `PUSH_PARALLEL_DEVICES` at once (default 8; set 1 to go
+  back to one at a time). Only the push-service calls run on worker threads; all database writes stay on the request
+  thread.
+- A bulk admin message («إرسال رسالة») still sends its pushes in the request, one user after another, but each user's
+  devices go in parallel.
+
+**Cloud Tasks mode (recommended before sending bulk messages to large groups).** With `PUSH_TASKS_URL` set, a bulk
+message only creates the in-app notices. It then hands their pushes to Cloud Tasks, one task per 100 notices. Each task
+calls `POST /api/v1/internal/push-dispatch`, which checks the existing `REMINDER_TASKS_SECRET` header. Each task stops
+after 50 s and re-enqueues what is left, so it stays within Cloud Run's 120 s request timeout. If a task cannot be
+created, its notices stay `pending`, and the hourly `push_retry` job (the `halqa-tasks` maintenance job) sends them.
+Each notice is claimed before it is sent, so retried tasks never send it twice.
+
+Prerequisite: `deploy/gcp-reminders.sh` has run (Cloud Tasks enabled, runtime account has `roles/cloudtasks.enqueuer`,
+secret `halqa-reminder-task-secret` given to `halqa` and `halqa-admin`). Check: `/api/ready` reports
+`"session_reminders":"alarm"`.
+
+1. Create a queue of its own, so a large bulk message never delays session reminders, with limited concurrency so it
+   never crowds out users on the 2 app instances:
+   ```
+   gcloud tasks queues create halqa-push --location europe-west1      --max-concurrent-dispatches 2 --max-attempts 5 --max-retry-duration 600s --min-backoff 10s --max-backoff 120s
+   ```
+2. Set the variables on **`halqa-admin`** (bulk messages are sent from the admin portal). Also set them on `halqa`:
+   tasks re-enqueue from there. The target is the main app service, so the single admin instance is not loaded:
+   ```
+   URL="$(gcloud run services describe halqa --region europe-west1 --format 'value(status.url)')"
+   for S in halqa halqa-admin; do
+     gcloud run services update $S --region europe-west1        --update-env-vars "PUSH_TASKS_URL=$URL/api/v1/internal/push-dispatch,PUSH_TASKS_QUEUE=projects/$(gcloud config get-value project)/locations/europe-west1/queues/halqa-push"
+   done
+   ```
+   `PUSH_TASKS_QUEUE` is optional and defaults to `REMINDER_TASKS_QUEUE`, but the separate queue is recommended.
+3. Verify with a bulk message to two test accounts that have notifications turned on. The request returns at once.
+   Cloud Console → Cloud Tasks → `halqa-push` shows the task, and logs show `push_tasks` followed by `push_dispatch`
+   lines. Both phones receive it.
+
+UNVERIFIED: that `halqa-admin` runs as the same service account as `halqa`. If it does not, give its account
+`roles/cloudtasks.enqueuer` too. Otherwise the log shows `push_task_failed` and the hourly job sends the pushes up to
+an hour later.
+
+Note for H1: `PUSH_TASKS_URL` uses the `run.app` address like `REMINDER_TASKS_URL`. If the `run.app` URL is ever closed
+(`TRUSTED_PROXY_COUNT=2`, see above), point both at the public domain first.
+
+**Rollback:** remove `PUSH_TASKS_URL` (`--remove-env-vars PUSH_TASKS_URL,PUSH_TASKS_QUEUE`) to go back to sending in
+the request. Set `PUSH_PARALLEL_DEVICES=1` to restore one-device-at-a-time sending. No migration is involved.

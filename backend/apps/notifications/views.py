@@ -372,3 +372,30 @@ class PushRotate(APIView):
         push.log.info("push_subscription_rotated", extra={"family": push.device_family(row.device)})
         return Response(status=204)
 
+
+
+class InternalPushDispatch(APIView):
+    """POST {"ids": [...]}, called by Cloud Tasks (dispatch.enqueue) with the shared secret header X-Halqa-Task: sends
+    the pushes of those pending notices within dispatch.BUDGET_SECONDS and re-enqueues the rest (H2). Each notice is
+    claimed first, so a retried task sends nothing twice. No user session involved."""
+
+    authentication_classes: list = []
+    permission_classes: list = []
+    throttle_classes: list = []
+
+    def post(self, request):
+        import hmac
+
+        from . import dispatch
+
+        secret = getattr(settings, "REMINDER_TASKS_SECRET", "")
+        given = request.headers.get("X-Halqa-Task", "")
+        if not secret or not hmac.compare_digest(given.encode(), secret.encode()):
+            raise ApiError("not_found", "العنصر المطلوب غير موجود.", 404)
+        raw = request.data.get("ids") if isinstance(request.data, dict) else None
+        ids = [int(x) for x in (raw if isinstance(raw, list) else []) if isinstance(x, int) and not isinstance(x, bool) and x > 0]
+        ids = ids[:dispatch.CHUNK]
+        left = dispatch.deliver_ids(ids, budget=dispatch.BUDGET_SECONDS)
+        if left and not dispatch.enqueue(left):
+            pass  # still `pending`: the hourly push_retry job sends them
+        return Response({"processed": len(ids) - len(left), "remaining": len(left)})
