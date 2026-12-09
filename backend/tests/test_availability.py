@@ -387,3 +387,25 @@ def test_admin_view_and_edit_by_permission(world):
     AdminProfile.objects.filter(user=sess).update(permissions=["teachers.view"])
     assert client_for(sess).delete(f"{base}/rules/{r.json()['id']}").status_code == 403
     assert Role.TEACHER == world.t1.role
+
+
+def test_google_is_never_called_inside_a_booking_transaction(world, gcal, monkeypatch):
+    """M8: Google Calendar is read before any lock is taken (booking and rescheduling); under the locks only the
+    fresh cache is used, so a slow Google never holds a teacher's lock or a database connection."""
+    baseline = len(connection.atomic_blocks)        # the test's own transaction(s)
+    depths = []
+    monkeypatch.setattr(av, "_google_events", lambda conn, a, b: depths.append(len(connection.atomic_blocks)) or list(gcal))
+    d = ahead(3)
+    add(client_for(world.t1), d.weekday(), "16:00", "22:00")
+    depths.clear()
+    r = book(world.s1, token(world.t1, at(d, 16)))
+    assert r.status_code == 201
+    assert depths and all(x == baseline for x in depths), (baseline, depths)
+    depths.clear()
+    r = client_for(world.s1).post(f"/api/v1/bookings/{r.json()['id']}/reschedule", {"occurrence": token(world.t1, at(d, 18))}, format="json",
+                                  HTTP_IDEMPOTENCY_KEY="resched-1")
+    assert r.status_code == 200, r.json()
+    assert depths and all(x == baseline for x in depths), (baseline, depths)
+    # ...and a Google event that appeared just before booking is still respected.
+    gcal.append((at(d, 20), at(d, 21)))
+    assert book(world.s1, token(world.t1, at(d, 20, 15)), key="k-late").json()["code"] == "slot_unavailable"
