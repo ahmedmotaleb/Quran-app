@@ -61,6 +61,77 @@ def test_account_locks_after_repeated_failures_from_any_ip(world, settings, clie
     assert "s1@" not in str(ev.data)
 
 
+def test_lockout_lasts_the_full_period_from_the_locking_failure(settings, monkeypatch):
+    """M5a: the lock is held for LOGIN_LOCKOUT_MINUTES from the failure that reaches the limit (the cache-based counter
+    reset its expiry to the 5-minute cache default on every increment)."""
+    from datetime import timedelta
+
+    from apps.accounts import views as v
+
+    settings.LOGIN_LOCKOUT_FAILURES, settings.LOGIN_LOCKOUT_MINUTES = 3, 15
+    t0 = timezone.now()
+    at = lambda minutes: monkeypatch.setattr(timezone, "now", lambda: t0 + timedelta(minutes=minutes))  # noqa: E731
+    for m in (0, 10, 14):  # inside one 15-minute window
+        at(m)
+        v._record_failure("victim@x.test")
+    for m, locked in ((14, True), (20, True), (28.9, True), (29.1, False)):
+        at(m)
+        assert v._locked("victim@x.test") is locked, m
+    at(40)  # a new window starts from one
+    v._record_failure("victim@x.test")
+    assert not v._locked("victim@x.test")
+    from apps.accounts.models import LoginFailure
+
+    assert LoginFailure.objects.get().failures == 1 and "victim" not in LoginFailure.objects.get().key
+
+
+def test_old_failures_outside_the_window_do_not_add_up(settings, monkeypatch):
+    from datetime import timedelta
+
+    from apps.accounts import views as v
+
+    settings.LOGIN_LOCKOUT_FAILURES, settings.LOGIN_LOCKOUT_MINUTES = 3, 15
+    t0 = timezone.now()
+    for m in (0, 10, 16):  # the third falls in a new window
+        monkeypatch.setattr(timezone, "now", lambda m=m: t0 + timedelta(minutes=m))
+        v._record_failure("v2@x.test")
+    assert not v._locked("v2@x.test")
+
+
+@pytest.mark.django_db(transaction=True)
+def test_concurrent_failures_are_all_counted(settings):
+    """M5a: 20 failures at once from separate database connections (as from several workers/instances) are counted
+    exactly, and the lock is announced once."""
+    import threading
+
+    from django.db import connection
+
+    from apps.accounts import views as v
+    from apps.accounts.models import LoginFailure
+    from apps.core.models import AuditEvent
+
+    settings.LOGIN_LOCKOUT_FAILURES = 20
+    go, errors = threading.Barrier(20), []
+
+    def guess():
+        try:
+            go.wait()
+            v._record_failure("victim@x.test")
+        except Exception as e:  # noqa: BLE001 — reported below
+            errors.append(e)
+        finally:
+            connection.close()
+
+    threads = [threading.Thread(target=guess) for _ in range(20)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert not errors
+    assert LoginFailure.objects.get().failures == 20 and v._locked("victim@x.test")
+    assert AuditEvent.objects.filter(action="auth.locked").count() == 1
+
+
 def test_successful_login_resets_the_counter(world, settings, client):
     settings.LOGIN_LOCKOUT_FAILURES = 3
     bad = {"email": "s1@x.test", "password": "wrong"}

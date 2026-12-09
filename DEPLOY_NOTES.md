@@ -51,10 +51,24 @@ last entry.
 **Rollback:** `TRUSTED_PROXY_COUNT=0` restores keying on `REMOTE_ADDR`. That value is safe but coarse, because every
 client then shares the proxy's bucket.
 
-## M5 (part a) — no deploy step
+## M5 (part a) — database migration `accounts.0020_login_failure`
 
-Wrong fresh-MFA codes now count toward the existing sign-in lockout (`LOGIN_LOCKOUT_FAILURES`, `LOGIN_LOCKOUT_MINUTES`).
-No new settings.
+Wrong fresh-MFA codes now count toward the sign-in lockout (`LOGIN_LOCKOUT_FAILURES`, default 10, and
+`LOGIN_LOCKOUT_MINUTES`, default 15). No new settings.
+
+The failure counter moved from the cache (`DatabaseCache` in production) to a new table, `accounts_login_failure`.
+Each failure is one atomic `INSERT … ON CONFLICT DO UPDATE`, so concurrent guesses are all counted. The lock now lasts
+the full `LOGIN_LOCKOUT_MINUTES` from the failure that reaches the limit. Before, each cache increment reset the expiry
+to the cache's 5-minute default.
+
+- **Deploy:** run migrations as usual (`python manage.py migrate`; the deploy pipeline already does). The migration
+  creates one small table with no backfill, and is additive and reversible.
+- **On deploy:** counters in progress in the cache are dropped. Any account locked at that moment is unlocked. Old
+  `login-fail:*` cache rows expire by themselves.
+- **Housekeeping:** rows are deleted on a successful sign-in, and rows whose window ended more than a day ago are
+  deleted on each new failure. No job is needed.
+- **Rollback:** redeploy the previous revision. Old code ignores the table, so it can stay, or it can be removed with
+  `python manage.py migrate accounts 0019` before rolling back.
 
 **Skipped by owner decision: M5b, TOTP replay protection.** Codes remain valid for their ±30 s window and may be reused
 within it.

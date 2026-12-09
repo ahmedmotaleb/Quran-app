@@ -85,23 +85,48 @@ LOCKED = ApiError("account_locked", "محاولات دخول كثيرة غير �
 def _lock_key(email: str) -> str:
     import hashlib
 
-    return "login-fail:" + hashlib.sha256(email.encode()).hexdigest()[:32]  # no address in the cache table
+    return "login-fail:" + hashlib.sha256(email.encode()).hexdigest()[:32]  # no address stored (LoginFailure.key)
 
 
 def _locked(email: str) -> bool:
-    return (cache.get(_lock_key(email)) or 0) >= settings.LOGIN_LOCKOUT_FAILURES
+    from .models import LoginFailure
+
+    return LoginFailure.objects.filter(key=_lock_key(email), failures__gte=settings.LOGIN_LOCKOUT_FAILURES,
+                                       expires_at__gt=timezone.now()).exists()
+
+
+def _clear_failures(email: str) -> None:
+    from .models import LoginFailure
+
+    LoginFailure.objects.filter(key=_lock_key(email)).delete()
 
 
 def _record_failure(email: str) -> None:
-    """Per-account counter, independent of IP, so a spread-out guessing attack is stopped too."""
-    k = _lock_key(email)
-    if cache.add(k, 1, settings.LOGIN_LOCKOUT_MINUTES * 60):
-        return
-    try:
-        n = cache.incr(k)
-    except ValueError:
-        n = 1
-        cache.set(k, 1, settings.LOGIN_LOCKOUT_MINUTES * 60)
+    """Per-account counter, independent of IP, so a spread-out guessing attack is stopped too. One atomic upsert in
+    PostgreSQL: concurrent failures on any worker or instance are all counted. Failures count within
+    LOGIN_LOCKOUT_MINUTES of the first; the one that reaches the limit locks the account for a full
+    LOGIN_LOCKOUT_MINUTES from that moment."""
+    from django.db import connection
+
+    from .models import LoginFailure
+
+    now = timezone.now()
+    until = now + timedelta(minutes=settings.LOGIN_LOCKOUT_MINUTES)
+    t = connection.ops.quote_name(LoginFailure._meta.db_table)
+    with connection.cursor() as c:
+        c.execute(
+            f"""INSERT INTO {t} (key, failures, expires_at) VALUES (%(k)s, 1, %(until)s)
+                ON CONFLICT (key) DO UPDATE SET
+                  failures = CASE WHEN {t}.expires_at <= %(now)s THEN 1 ELSE {t}.failures + 1 END,
+                  expires_at = CASE WHEN {t}.expires_at <= %(now)s THEN EXCLUDED.expires_at
+                                    WHEN {t}.failures + 1 = %(limit)s THEN EXCLUDED.expires_at
+                                    ELSE {t}.expires_at END
+                RETURNING failures""",
+            {"k": _lock_key(email), "now": now, "until": until, "limit": settings.LOGIN_LOCKOUT_FAILURES},
+        )
+        n = c.fetchone()[0]
+    # Rows of windows that ended a day ago are of no further use (indexed; failed sign-ins are rate limited per IP).
+    LoginFailure.objects.filter(expires_at__lt=now - timedelta(days=1)).delete()
     if n == settings.LOGIN_LOCKOUT_FAILURES:
         audit("auth.locked", email_domain=email.split("@")[-1] if "@" in email else "", minutes=settings.LOGIN_LOCKOUT_MINUTES)
         log.warning("auth_locked", extra={"minutes": settings.LOGIN_LOCKOUT_MINUTES})
@@ -190,7 +215,7 @@ class _BaseLogin(APIView):
         if not user.can_sign_in:
             raise ApiError("account_pending", "حسابك بانتظار اعتماد الإدارة.", 403)
         self.check_portal(user, d)
-        cache.delete(_lock_key(lock))
+        _clear_failures(lock)
         audit("auth.login", actor=user, target=user, request=request, client=d["client"], portal=self.portal, via=via)
         if self.portal == "admin" and d["client"] != "native":
             # The portal's own session: signing in here never replaces a learner's session on the same device.

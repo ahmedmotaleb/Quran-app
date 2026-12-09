@@ -321,7 +321,7 @@ return any(hmac.compare_digest(_code(secret, counter + d), code) for d in range(
 **Migration.** One additive nullable column, reversible, with no backfill.
 
 **Phase 2 decision (owner).** M5 was split:
-- **M5a, fixed:** fresh-MFA attempts are limited by the sign-in lockout.
+- **M5a, fixed:** fresh-MFA attempts are limited by the sign-in lockout. An independent review then found two problems in the lockout counter itself: the `DatabaseCache` increment was not atomic, and each increment reset the expiry to the 5-minute cache default. Both were reproduced. The counter moved to an atomic PostgreSQL upsert (migration `accounts.0020_login_failure`).
 - **M5b, replay protection, skipped.** Admins, and `e2e/account-delete.mjs`, sign in and then confirm a sensitive action with a code from the same 30 s window within seconds. Strict replay protection would make them wait for the next code. Codes therefore stay reusable within their ±30 s window, and no migration is needed.
 
 ---
