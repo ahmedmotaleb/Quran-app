@@ -148,3 +148,46 @@ def test_batched_counters_match_the_per_user_oracle(world):
     for u in users:
         assert rows[u.pk] == old_person_sessions(u, day_start(a), day_start(b + timedelta(days=1)), now), u.email
     assert any(r["completed"] for r in rows.values()) and any(r["missed"] for r in rows.values()) and any(r["upcoming"] for r in rows.values())
+
+
+# ---- M7: the minute poll (GET /notifications/unread) -----------------------------------------------------------------------
+def test_unread_poll_does_not_grow_with_upcoming_sessions(world):
+    """Reminders that already exist are not re-inserted on every poll (a failed INSERT per session per minute)."""
+    from apps.notifications.models import Notification
+    from apps.scheduling.models import Booking
+
+    from .conftest import occurrence
+
+    c = client_for(world.s1)
+
+    def book(h):
+        Booking.objects.create(occurrence=occurrence(world.t1, in_hours=h), student=world.s1, idempotency_key=f"u{h}")
+
+    book(3)
+    c.get("/api/v1/notifications/unread")
+    one = queries(lambda: c.get("/api/v1/notifications/unread"))
+    for h in (5, 7, 9, 11):
+        book(h)
+    c.get("/api/v1/notifications/unread")                                    # creates the 4 new reminders once
+    assert Notification.objects.filter(recipient=world.s1, kind="session_reminder").count() == 5
+    five = queries(lambda: c.get("/api/v1/notifications/unread"))
+    print(f"M7 unread queries: 1 upcoming session={one}, 5 upcoming sessions={five}")
+    assert five == one, (one, five)                                          # before: 10 -> 26
+    book(13)
+    c.get("/api/v1/notifications/unread")
+    assert Notification.objects.filter(recipient=world.s1, kind="session_reminder").count() == 6   # a new one still appears
+
+
+def test_soon_tick_touches_the_shared_cache_at_most_once_a_minute_per_process(world, monkeypatch):
+    from django.core.cache import cache
+
+    from apps.notifications import views
+
+    calls = []
+    real = cache.add
+    monkeypatch.setattr(cache, "add", lambda k, *a, **kw: (calls.append(k) if k == "session_soon_tick" else None) or real(k, *a, **kw))
+    views._soon_tick_after = 0.0
+    c = client_for(world.s1)
+    for _ in range(5):
+        c.get("/api/v1/notifications/unread")
+    assert calls == ["session_soon_tick"]

@@ -62,8 +62,15 @@ def ensure_session_reminders(user) -> int:
     qs = Booking.objects.filter(status=Booking.Status.CONFIRMED, occurrence__starts_at__gt=now,
                                 occurrence__starts_at__lte=now + timedelta(hours=24)).select_related("occurrence__teacher", "student")
     qs = qs.filter(student=user) if user.role == "student" else qs.filter(occurrence__teacher=user) if user.role == "teacher" else qs.none()
+    bookings = list(qs)
+    # Reminders that already exist are skipped here: re-inserting them on every minute poll only failed on the dedupe
+    # key (a failed INSERT per upcoming session per open app, M7).
+    have = set(Notification.objects.filter(recipient=user, dedupe_key__in=[f"booking:{b.pk}:reminder" for b in bookings])
+               .values_list("dedupe_key", flat=True)) if bookings else set()
     made = 0
-    for b in qs:
+    for b in bookings:
+        if f"booking:{b.pk}:reminder" in have:
+            continue
         when = local_when(b.occurrence.starts_at, user.timezone)
         other = b.occurrence.teacher.display_name if user.role == "student" else b.student.full_name
         made += bool(notify(user, "session_reminder", "تذكير بجلسة قادمة", f"مع {other} · {when}", link="/sessions",

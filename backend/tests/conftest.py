@@ -54,7 +54,10 @@ def occurrence(teacher, *, in_hours=48, minutes=45, capacity=1, **kw):
 def _clear_cache():
     """Rate-limit counters live in the cache; isolate tests from each other."""
     from django.core.cache import cache
+
+    from apps.notifications import views as notification_views
     cache.clear()
+    notification_views._soon_tick_after = 0.0   # the per-process gate in front of the shared cache (M7)
     yield
 
 

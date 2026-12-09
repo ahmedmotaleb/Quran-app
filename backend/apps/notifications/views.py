@@ -46,11 +46,21 @@ class UnreadCount(APIView):
                          "assignment_rev": assignment_rev(request.user)})
 
 
+_soon_tick_after = 0.0   # this process tries the shared cache at most once a minute (M7)
+
+
 def _soon_tick() -> None:
     """Safety net for the 15-minute session reminders (apps/scheduling/reminders.py): while anyone has HALQA open, the
-    due reminders are checked at most once a minute (shared cache), so a missed T−15 alarm is caught before the start."""
+    due reminders are checked at most once a minute (shared cache), so a missed T−15 alarm is caught before the start.
+    Each process asks the shared cache (a database table when deployed) at most once a minute, not on every poll."""
+    global _soon_tick_after
+    import time
+
     from django.core.cache import cache
 
+    if time.monotonic() < _soon_tick_after:
+        return
+    _soon_tick_after = time.monotonic() + 60
     if cache.add("session_soon_tick", 1, 60):
         try:
             from apps.scheduling.reminders import send_due
