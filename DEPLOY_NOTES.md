@@ -121,3 +121,19 @@ Note for H1: `PUSH_TASKS_URL` uses the `run.app` address like `REMINDER_TASKS_UR
 
 **Rollback:** remove `PUSH_TASKS_URL` (`--remove-env-vars PUSH_TASKS_URL,PUSH_TASKS_QUEUE`) to go back to sending in
 the request. Set `PUSH_PARALLEL_DEVICES=1` to restore one-device-at-a-time sending. No migration is involved.
+
+## M3 — `/api/ready` shows no error details (no deploy step)
+
+The anonymous readiness page keeps `status`, `checks` and every `features` value that the deploy scripts, workflows
+and e2e tests read (`configured`, `ready`, `imported`, `alarm`, `smtp`, `quran_foundation_<env>`, …). These changed:
+
+- `media_storage` is now `error`, never `error: <diagnosis>`. The diagnosis (it can name buckets and settings) is
+  written to the log as `storage_check_failed` (`jsonPayload.detail`), at most once a minute per instance.
+  `deploy/gcp-r2.sh` now points there.
+- `checks.database` and `checks.cache` are now `unavailable`. The category ("wrong password or user in DATABASE_URL",
+  "run createcachetable") is in the `ready_check_failed` log line under `detail`.
+- The migration plan is computed at most once a minute per process once everything is applied. Pending migrations are
+  re-checked on every call.
+
+**Rollback:** revert the commit. There is no data or configuration change.
+

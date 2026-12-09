@@ -50,7 +50,8 @@ sleep 10
 curl -s "$URL/api/ready" | grep -o '"media_storage":"[^"]*"' || curl -s "$URL/api/ready"; echo
 cat <<EOF
 
-Above, "media_storage" should say "configured". If it says "error: …", the message names what to fix
-(key, bucket name or account ID); run this script again with the right values.
+Above, "media_storage" should say "configured". If it says "error", the reason (key, bucket name or account ID)
+is in the server log, not on the public page: Logs Explorer → jsonPayload.msg="storage_check_failed".
+Run this script again with the right values.
 Later deploys from GitHub keep these settings.
 EOF

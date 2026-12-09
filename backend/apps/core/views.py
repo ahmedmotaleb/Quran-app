@@ -1,4 +1,5 @@
 import logging
+import time
 
 from django.conf import settings
 from django.db import connection
@@ -24,19 +25,27 @@ def health(request):
 @authentication_classes([])
 @permission_classes([AllowAny])
 def ready(request):
-    """Readiness: database reachable and all migrations applied."""
+    """Readiness: database reachable and all migrations applied. Anonymous: it shows states and feature values only.
+    Error details and configuration hints go to the server log (`ready_check_failed`, `storage_check_failed`)."""
+    global _migrations_ok_until
     from apps.media.storage import storage_status
 
-    checks = {}
+    checks, detail = {}, {}
     try:
         with connection.cursor() as c:
             c.execute("SELECT 1")
         checks["database"] = "ok"
-        executor = MigrationExecutor(connection)
-        pending = executor.migration_plan(executor.loader.graph.leaf_nodes())
-        checks["migrations"] = "ok" if not pending else f"{len(pending)} pending"
-    except Exception as e:  # noqa: BLE001 — report a category, never the error text (it can contain hosts/users)
-        checks.setdefault("database", "unavailable: " + _db_problem(str(e)))
+        if time.monotonic() < _migrations_ok_until:
+            checks["migrations"] = "ok"   # planned less than a minute ago in this process (the heavy part)
+        else:
+            executor = MigrationExecutor(connection)
+            pending = executor.migration_plan(executor.loader.graph.leaf_nodes())
+            checks["migrations"] = "ok" if not pending else f"{len(pending)} pending"
+            if not pending:
+                _migrations_ok_until = time.monotonic() + MIGRATIONS_CACHE_SECONDS
+    except Exception as e:  # noqa: BLE001 — never the error text (it can contain hosts/users); a category in the log
+        if "database" not in checks:
+            checks["database"], detail["database"] = "unavailable", "unavailable: " + _db_problem(str(e))
     if checks.get("database") == "ok":
         # Sign-in limits and lockouts live in the shared cache (a database table when deployed): without it every
         # sign-in would fail, so readiness must say so.
@@ -48,10 +57,10 @@ def ready(request):
                 cache.get("ready-probe")
             checks["cache"] = "ok"
         except Exception:  # noqa: BLE001
-            checks["cache"] = "unavailable: run `python manage.py createcachetable`"
+            checks["cache"], detail["cache"] = "unavailable", "unavailable: run `python manage.py createcachetable`"
     ok = all(v == "ok" for v in checks.values())
     if not ok:
-        log.error("ready_check_failed", extra={"checks": checks})
+        log.error("ready_check_failed", extra={"checks": checks, "detail": detail})
     # What still needs owner configuration (informational; does not affect readiness).
     features = {
         "media_storage": storage_status(),
@@ -76,6 +85,10 @@ def ready(request):
     # Social sign-in providers with credentials set ("configured" is not "verified on a device": docs/AUTH.md).
     features["sign_in_providers"] = ",".join(p for p in oidc.available() if p != "fake") or "password_only"
     return Response({"status": "ok" if ok else "unavailable", "checks": checks, "features": features}, status=200 if ok else 503)
+
+
+MIGRATIONS_CACHE_SECONDS = 60
+_migrations_ok_until = 0.0
 
 
 def _push_readiness() -> str:

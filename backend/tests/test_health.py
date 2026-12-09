@@ -131,7 +131,7 @@ def test_ready_reports_storage_problems_by_category(settings, monkeypatch):
     settings.MEDIA_STORAGE = "s3"
     monkeypatch.setattr(storage, "get_storage", lambda: Fake())
     storage._check_cache.clear()
-    assert storage.storage_status() == "error: access denied [InvalidAccessKeyId] (check the access key, secret and that the token covers this bucket)"
+    assert storage.storage_check() == "error: access denied [InvalidAccessKeyId] (check the access key, secret and that the token covers this bucket)"
     storage._check_cache.clear()
 
     class Missing(Exception):
@@ -148,7 +148,7 @@ def test_ready_reports_storage_problems_by_category(settings, monkeypatch):
 
     Fake.__init__ = lambda self: (setattr(self, "bucket", "b"), setattr(self, "client", type("C", (), {
         "head_object": lambda *a, **k: (_ for _ in ()).throw(Missing()), "put_object": lambda *a, **k: (_ for _ in ()).throw(WriteDenied())})()))[0]
-    assert storage.storage_status() == "error: write denied [AccessDenied] (the R2 token must have Object Read & Write on this bucket)"
+    assert storage.storage_check() == "error: write denied [AccessDenied] (the R2 token must have Object Read & Write on this bucket)"
     storage._check_cache.clear()
 
 
@@ -168,7 +168,7 @@ def test_missing_bucket_names_the_buckets_the_key_can_see(settings, monkeypatch)
     settings.MEDIA_STORAGE = "s3"
     monkeypatch.setattr(storage, "get_storage", lambda: Fake())
     storage._check_cache.clear()
-    st = storage.storage_status()
+    st = storage.storage_check()
     storage._check_cache.clear()
     assert "bucket not found [NoSuchBucket]" in st and "«halqa-recordings»" in st and "halqa-media" in st
 
@@ -204,3 +204,63 @@ def test_verify_restore_checks_a_copy_and_refuses_production(world, settings, ca
     settings.APP_ENV = "production"
     with pytest.raises(CommandError, match="refuses"):
         call_command("verify_restore")
+
+
+@pytest.mark.django_db
+def test_public_ready_never_shows_storage_or_database_details(client, settings, monkeypatch, caplog):
+    """M3: anonymous /api/ready keeps its feature values but shows no error text, bucket names or config hints;
+    the detail goes to the server log."""
+    from apps.media import storage
+
+    class NoBucket(Exception):
+        response = {"Error": {"Code": "NoSuchBucket"}}
+
+    class Fake(storage.S3Storage):
+        def __init__(self):
+            self.bucket = "halqa-recordings"
+            self.client = type("C", (), {"head_object": lambda *a, **k: (_ for _ in ()).throw(type("M", (Exception,), {"response": {"Error": {"Code": "404"}}})()),
+                                         "put_object": lambda *a, **k: (_ for _ in ()).throw(NoBucket()),
+                                         "list_buckets": lambda *a, **k: {"Buckets": [{"Name": "halqa-media"}]}})()
+
+    settings.MEDIA_STORAGE = "s3"
+    monkeypatch.setattr(storage, "get_storage", lambda: Fake())
+    storage._check_cache.clear()
+    body = client.get("/api/ready").content.decode()
+    storage._check_cache.clear()
+    assert '"media_storage":"error"' in body
+    for secret in ("halqa-recordings", "halqa-media", "NoSuchBucket", "STORAGE_", "bucket"):
+        assert secret not in body, secret
+    logged = [r for r in caplog.records if r.msg == "storage_check_failed"]
+    assert logged and "halqa-recordings" in logged[0].detail
+
+
+@pytest.mark.django_db
+def test_public_ready_hides_database_failure_hints(client, monkeypatch, caplog):
+    from django.db.backends.utils import CursorWrapper
+
+    def down(*a, **k):
+        raise Exception('password authentication failed for user "halqa"')
+
+    monkeypatch.setattr(CursorWrapper, "execute", down)
+    r = client.get("/api/ready")
+    assert r.status_code == 503 and r.json()["checks"]["database"] == "unavailable"
+    assert "DATABASE_URL" not in r.content.decode() and "halqa" not in r.content.decode()
+    assert any(getattr(rec, "detail", {}).get("database") == "unavailable: wrong password or user in DATABASE_URL"
+               for rec in caplog.records if rec.msg == "ready_check_failed")
+
+
+@pytest.mark.django_db
+def test_ready_plans_migrations_at_most_once_a_minute(client, monkeypatch):
+    """M3: migration planning (the heaviest part) is cached per process for 60 s once everything is applied."""
+    from apps.core import views
+
+    built = []
+    real = views.MigrationExecutor
+    monkeypatch.setattr(views, "MigrationExecutor", lambda c: built.append(1) or real(c))
+    views._migrations_ok_until = 0
+    for _ in range(3):
+        assert client.get("/api/ready").json()["checks"]["migrations"] == "ok"
+    assert len(built) == 1
+    monkeypatch.setattr(views.time, "monotonic", lambda: 1e12)   # a minute later: checked again
+    client.get("/api/ready")
+    assert len(built) == 2
