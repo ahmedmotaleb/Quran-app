@@ -408,13 +408,18 @@ class PushRotate(APIView):
         old, new = d.get("old") or {}, d.get("new") or {}
         ok, nk = old.get("keys") or {}, new.get("keys") or {}
         ep = str(new.get("endpoint", ""))
-        if not (ep.startswith("https://") and len(ep) <= 1000 and nk.get("p256dh") and nk.get("auth")):
+        # Same host allowlist as a new registration (M4): rotation must not point a device at an arbitrary URL.
+        if not (allowed_push_endpoint(ep) and len(ep) <= 1000 and nk.get("p256dh") and nk.get("auth")):
             return Response(status=204)
         row = PushSubscription.objects.filter(endpoint=str(old.get("endpoint", "")), p256dh=str(ok.get("p256dh", "")), auth=str(ok.get("auth", ""))).first()
         if row is None or (row.endpoint != ep and PushSubscription.objects.filter(endpoint=ep).exists()):
             return Response(status=204)
-        PushSubscription.objects.filter(pk=row.pk).update(endpoint=ep, p256dh=str(nk["p256dh"])[:200], auth=str(nk["auth"])[:100],
-                                                          active=True, failures=0, last_failure="", last_failure_at=None)
+        fields = {"endpoint": ep, "p256dh": str(nk["p256dh"])[:200], "auth": str(nk["auth"])[:100]}
+        # A device the cap switched off ("replaced") stays off: rotation must not bring the account over
+        # PUSH_MAX_DEVICES_PER_USER. It comes back only through a new registration, which applies the cap.
+        if row.last_failure != "replaced":
+            fields.update(active=True, failures=0, last_failure="", last_failure_at=None)
+        PushSubscription.objects.filter(pk=row.pk).update(**fields)
         push.log.info("push_subscription_rotated", extra={"family": push.device_family(row.device)})
         return Response(status=204)
 

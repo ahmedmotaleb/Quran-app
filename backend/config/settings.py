@@ -218,8 +218,8 @@ REST_FRAMEWORK = {
         "upload": env("THROTTLE_UPLOAD", "20/hour"),
         "quran_audio": env("THROTTLE_QURAN_AUDIO", "120/min"),
         "support": env("THROTTLE_SUPPORT", "20/hour"),
-        "push_receipt": env("THROTTLE_PUSH_RECEIPT", "120/min"),
-        "push_subscribe": env("THROTTLE_PUSH_SUBSCRIBE", "30/hour"),  # registering / removing this device (per user)  # delivery receipts from phones' service workers (per IP)
+        "push_receipt": env("THROTTLE_PUSH_RECEIPT", "120/min"),  # delivery receipts from phones' service workers (per IP)
+        "push_subscribe": env("THROTTLE_PUSH_SUBSCRIBE", "30/hour"),  # registering / removing this device (per user)
         "diag": env("THROTTLE_DIAG", "60/hour"),  # client diagnostics (recording on real phones)  # new tickets and replies, per user
     },
     # Proxies in front of the app that append to X-Forwarded-For (Cloud Run's front end: 1). The client address is the

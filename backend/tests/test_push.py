@@ -231,3 +231,40 @@ def test_a_new_device_over_the_cap_replaces_the_least_recently_used(world, keys,
     assert PushSubscription.objects.filter(user=world.s1, active=True).count() == 3                       # switches nothing off
     assert client_for(world.s2).post("/api/v1/push/subscriptions", {**SUB, "endpoint": "https://fcm.googleapis.com/fcm/send/s2"},
                                      format="json").status_code == 201                                     # per account
+
+
+def test_rotation_to_a_host_outside_the_allowlist_changes_nothing(world, keys):
+    """M4: /push/rotate (no session) obeys the same host allowlist as a new registration."""
+    from rest_framework.test import APIClient
+
+    assert client_for(world.s1).post("/api/v1/push/subscriptions", SUB, format="json").status_code == 201
+    before = PushSubscription.objects.values("endpoint", "p256dh", "auth", "active").get(user=world.s1)
+    anon = APIClient()
+    for ep in ("https://attacker.example/hook", "https://fcm.googleapis.com:8443/fcm/send/x", "http://fcm.googleapis.com/fcm/send/x",
+               "https://googleapis.com/x", "https://evil.fcm.googleapis.com.attacker.example/x"):
+        r = anon.post("/api/v1/push/rotate", {"old": SUB, "new": {"endpoint": ep, "keys": {"p256dh": "NEW", "auth": "n1"}}}, format="json")
+        assert r.status_code == 204
+        assert PushSubscription.objects.values("endpoint", "p256dh", "auth", "active").get(user=world.s1) == before, ep
+    good = "https://fcm.googleapis.com/fcm/send/rotated"                                      # an allowed host still rotates
+    anon.post("/api/v1/push/rotate", {"old": SUB, "new": {"endpoint": good, "keys": {"p256dh": "NEW", "auth": "n1"}}}, format="json")
+    assert PushSubscription.objects.get(user=world.s1).endpoint == good
+
+
+def test_rotating_a_replaced_device_does_not_go_over_the_cap(world, keys, settings):
+    """M4: a device the cap switched off ("replaced") stays off when its browser rotates the subscription."""
+    from rest_framework.test import APIClient
+
+    settings.PUSH_MAX_DEVICES_PER_USER = 2
+    c = client_for(world.s1)
+    eps = [f"https://fcm.googleapis.com/fcm/send/c{i}" for i in range(3)]
+    for ep in eps:
+        assert c.post("/api/v1/push/subscriptions", {**SUB, "endpoint": ep}, format="json").status_code == 201
+    old = PushSubscription.objects.get(endpoint=eps[0])
+    assert not old.active and old.last_failure == "replaced"
+    new = "https://fcm.googleapis.com/fcm/send/c0-rotated"
+    r = APIClient().post("/api/v1/push/rotate", {"old": {**SUB, "endpoint": eps[0]},
+                                                 "new": {"endpoint": new, "keys": {"p256dh": "NEW", "auth": "n1"}}}, format="json")
+    assert r.status_code == 204
+    old.refresh_from_db()
+    assert old.endpoint == new and not old.active and old.last_failure == "replaced"            # keys follow, still off
+    assert PushSubscription.objects.filter(user=world.s1, active=True).count() == 2
