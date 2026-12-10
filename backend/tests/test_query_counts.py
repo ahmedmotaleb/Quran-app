@@ -191,3 +191,22 @@ def test_soon_tick_touches_the_shared_cache_at_most_once_a_minute_per_process(wo
     for _ in range(5):
         c.get("/api/v1/notifications/unread")
     assert calls == ["session_soon_tick"]
+
+
+# ---- L5: the "joinable" set on booking lists -----------------------------------------------------------------------------
+def test_joinable_set_reads_only_the_callers_bookings(world):
+    """L5: the set behind can_join used to load every joinable booking in the system on every booking request."""
+    from apps.scheduling.models import Booking
+
+    from .conftest import occurrence
+
+    mine = Booking.objects.create(occurrence=occurrence(world.t1, in_hours=0.05), student=world.s1, idempotency_key="mine")
+    for i in range(20):
+        s, t = make_user(f"j{i}@x.test"), make_user(f"jt{i}@x.test", role="teacher")
+        Booking.objects.create(occurrence=occurrence(t, in_hours=0.05), student=s, idempotency_key=f"j{i}")
+    c = client_for(world.s1)
+    with CaptureQueriesContext(connection) as ctx:
+        r = c.get("/api/v1/bookings")
+    assert [b["can_join"] for b in r.json()["results"] if b["id"] == mine.pk] == [True]
+    joinable = [q["sql"] for q in ctx.captured_queries if q["sql"].startswith('SELECT "scheduling_booking"."id" AS "pk" FROM')]
+    assert len(joinable) == 1 and f'"scheduling_booking"."student_id" = {world.s1.pk}' in joinable[0], joinable
