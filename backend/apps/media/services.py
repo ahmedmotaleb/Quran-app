@@ -125,6 +125,9 @@ def store_support_image(*, owner, upload) -> MediaObject:
         with Image.open(upload.open("rb")) as im:
             if im.format not in ("PNG", "JPEG", "WEBP"):
                 raise ApiError("invalid_file", INVALID_IMAGE, 400, {"image": [INVALID_IMAGE]})
+            # The header's size, before any pixel is decoded (L3): Pillow alone only refuses at twice its limit.
+            if im.width * im.height > SUPPORT_IMAGE_MAX_PIXELS:
+                raise ApiError("invalid_file", INVALID_IMAGE, 400, {"image": [INVALID_IMAGE]})
             im.load()
             keep_alpha = im.mode in ("RGBA", "LA", "P")
             clean = im.convert("RGBA" if keep_alpha else "RGB")

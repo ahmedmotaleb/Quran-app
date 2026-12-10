@@ -221,3 +221,21 @@ def test_csp_allows_signed_screenshots_from_r2_only():
 
     img = build_csp().split("img-src")[1].split(";")[0].split()
     assert img == ["'self'", "data:", "blob:", "https://*.r2.cloudflarestorage.com"]
+
+
+def test_images_just_over_the_pixel_limit_are_refused_before_decoding(world, monkeypatch):
+    """L3: Pillow itself only refuses at twice MAX_IMAGE_PIXELS; the size in the header is checked against the limit
+    before any pixel is decoded."""
+    from PIL import Image as PILImage
+
+    from apps.media import services
+
+    monkeypatch.setattr(services, "SUPPORT_IMAGE_MAX_PIXELS", 100)
+    over, at_limit = png(12, 12), png(10, 10)                            # built before load() is watched
+    decoded = []
+    real_load = PILImage.Image.load
+    monkeypatch.setattr(PILImage.Image, "load", lambda self, *a, **k: decoded.append(self.size) or real_load(self, *a, **k))
+    r = open_ticket(world.s1, image=upload(over))                        # 144 pixels: 1.44 x the limit
+    assert r.status_code == 400 and r.json()["code"] == "invalid_file"
+    assert (12, 12) not in decoded
+    assert open_ticket(world.s1, image=upload(at_limit)).status_code == 201      # exactly at the limit: fine
