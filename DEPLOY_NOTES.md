@@ -178,3 +178,15 @@ Query and lock changes only; no settings and no migrations.
 - **M7:** the app stops polling `/notifications/unread` while it is hidden. The first poll after it becomes visible
   happens at once.
 
+
+## Batch 4 — L1, L2, L3, L5 and the adhkar encoding fix (no deploy step)
+
+No settings and no migrations.
+- **L1:** `GET /assignments?student=…` and `GET /submissions?assignment=…` with a non-numeric id answer 400 `invalid`
+  instead of 500. Expect `unhandled_error` log lines for these URLs to stop.
+- **L2:** after a password change in the admin portal, the admin stays signed in to the portal. A student signed in
+  to the learner app on the same device stays signed in too. Other devices are still signed out, as before.
+- **L3:** support screenshots over 16.8 M pixels (4096 × 4096) are refused before decoding. The limit is unchanged;
+  before, it only took effect from twice that size.
+- **L5:** no behaviour change.
+- **Skipped:** L4, L6 and L7. See section 4 of `AUDIT_REPORT.md`.

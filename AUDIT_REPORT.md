@@ -472,6 +472,20 @@ for u in qs[:5000]:
 - Some files are large: `screens/teacher/Teacher.tsx` (924 lines), `admin/live/People.tsx` (909), `accounts/views.py` (869).
 - Imports often sit inside functions, and `config/api_urls.py` has imports at the bottom. This seems to be a deliberate convention to avoid import cycles.
 
+**Phase 2 outcome for the Low findings (Batch 4).**
+- **Fixed:** L1, L2, L3 and L5, each with a test that fails before the fix.
+- **L4, skipped (riskier than planned).** `transaction.on_commit` still runs before the response is sent, so it does
+  not change the timing. A background thread can lose reset emails when Cloud Run throttles CPU after the response.
+  Padding every response to the 10 s mail timeout would hold a worker for 10 s per request. The proper fix sends the
+  email from a Cloud Tasks job, as H2 does for push; that is a separate change. Registration already reveals whether
+  an email exists, so the risk stays Low.
+- **L6, skipped (optional).** The cost is small, and gating the tick touches the playback, recording, upload and live
+  timers.
+- **L7, skipped.** A linter belongs in its own PR, as noted above.
+- **Owner additions:** the student-import error CSV needed no change: it is built in the browser
+  (`StudentImport.tsx`), and every cell is already formula-escaped. The adhkar JSON files are now read and written
+  as UTF-8 explicitly.
+
 ---
 
 ## 5. Proposed fix plan
@@ -518,9 +532,9 @@ Every batch runs on the feature branch `audit/hardening-2026-12`, in this order:
 | Hop count in production (H1) | UNVERIFIED | One request log from production showing the raw `X-Forwarded-For` value, or the load-balancer/domain setup |
 | Push latency per device and bulk duration (H2) | UNVERIFIED | Push timing logs from production (`push_*` log lines) or a staging run |
 | Google API latency during booking (M8) | UNVERIFIED | `google_busy_failed` and timing logs |
-| Query counts and timings before/after (M6, M9, L5) | UNVERIFIED | Run the benchmark tests (needs Python, PostgreSQL and the deps installed) |
+| Query counts and timings before/after (M3, M6, M7, M9, L5) | Measured locally in Phase 2 | Numbers in the Phase 2 summary; production timings stay UNVERIFIED |
 | Database connection budget | Risk, UNVERIFIED | `CONN_MAX_AGE=60` × 8 threads per instance × up to 3 instances (app 2 + admin 1) + the hourly job = up to about 25 persistent connections. Needs Neon's connection limit for this plan, and whether the pooled endpoint is used |
 | Dependency CVEs | Not re-run | CI runs `pip-audit` and `npm audit --omit=dev --audit-level=high`; the latest CI result is needed. Dependencies are pinned (PyJWT was recently bumped to 2.15.1) |
 | Production env values (`CORS_ALLOWED_ORIGINS`, `ADMIN_REQUIRE_MFA`, throttle overrides) | UNVERIFIED | Read-only view of the Cloud Run service config |
 | Teacher-workload KPI query cost (`core/kpi.py`) | Not analysed in depth | A query-count run on the seed dataset |
-| Local verification | Blocked | This machine has no virtualenv, no `node_modules` and no PostgreSQL. Phase 2 needs `pip install -r backend/requirements-dev.txt`, `npm ci` and a throwaway Postgres 16 (e.g. `docker run postgres:16`), or else relies on CI only |
+| Local verification | Done in Phase 2 | Python 3.12 venv, `npm ci`, and a throwaway Docker Postgres 16 on 127.0.0.1 |
