@@ -426,7 +426,24 @@ class PasswordChangeView(APIView):
         # Sign out other devices: revoke all native tokens except the one making this request.
         keep = request.auth.pk if isinstance(request.auth, AuthToken) else None
         AuthToken.objects.filter(user=user, revoked_at__isnull=True).exclude(pk=keep).update(revoked_at=timezone.now())
-        if not isinstance(request.auth, AuthToken):
+        from .authentication import is_admin_portal
+
+        if isinstance(request.auth, AuthToken):
+            pass
+        elif is_admin_portal(request._request):
+            # The portal's own session is re-signed; the learner session on this device is a different account's and
+            # is left alone (L2: update_session_auth_hash wrote the admin's hash into it and dropped the portal).
+            from django.contrib.auth import HASH_SESSION_KEY
+            from django.contrib.sessions.backends.db import SessionStore
+
+            from .authentication import ADMIN_COOKIE
+
+            key = request.COOKIES.get(ADMIN_COOKIE)
+            if key:
+                portal = SessionStore(session_key=key)
+                portal[HASH_SESSION_KEY] = user.get_session_auth_hash()
+                portal.save()
+        else:
             update_session_auth_hash(request, user)
         audit("auth.password_changed", actor=user, target=user, request=request)
         return Response(status=status.HTTP_204_NO_CONTENT)
