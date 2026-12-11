@@ -201,6 +201,22 @@ def test_verify_restore_checks_a_copy_and_refuses_production(world, settings, ca
     assert c["student_sees_feedback"] == "ok" and c["submission_media_metadata"] == "ok"
     assert c["quran"].startswith("failed") and out["counts"]["feedback"] == 1
     assert "@" not in json.dumps(out)  # no email addresses in the report
+    # The audio of a reviewed recording is deleted after 48 hours by design (the row stays): still ok.
+    from apps.learning.models import Submission
+    from apps.media.models import MediaObject
+
+    MediaObject.objects.filter(pk__in=Submission.objects.values("media")).update(state=MediaObject.State.DELETED)
+    with pytest.raises(CommandError):
+        call_command("verify_restore")
+    c = json.loads(capsys.readouterr().out)["checks"]
+    assert c["submission_media_metadata"].startswith("ok") and "retention" in c["submission_media_metadata"]
+    # A deleted recording that was never reviewed is still a failure.
+    from apps.learning.models import Feedback
+
+    Feedback.objects.all().delete()
+    with pytest.raises(CommandError):
+        call_command("verify_restore")
+    assert json.loads(capsys.readouterr().out)["checks"]["submission_media_metadata"].startswith("failed")
     settings.APP_ENV = "production"
     with pytest.raises(CommandError, match="refuses"):
         call_command("verify_restore")
