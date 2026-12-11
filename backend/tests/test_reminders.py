@@ -108,6 +108,9 @@ def test_cairo_daylight_saving_time_from_the_iana_database(world):
     _cairo(world.s1, 20)
     assert run(utc("2026-06-10T16:30"))["reading"] == 0                           # 19:30 Cairo summer (UTC+3)
     assert run(utc("2026-06-10T17:05"))["reading"] == 1                           # 20:05 Cairo summer
+    # created_at comes from the real clock: stamp the June reminder with its simulated time, or the 12-hour gap check
+    # sees it as recent whenever the test runs on 10 December 2026 near 18:00 UTC.
+    Notification.objects.filter(recipient=world.s1).update(created_at=utc("2026-06-10T17:05"))
     assert run(utc("2026-12-10T17:05"))["reading"] == 0                           # 19:05 Cairo winter (UTC+2)
     assert run(utc("2026-12-10T18:05"))["reading"] == 1                           # 20:05 Cairo winter
     assert sent(world.s1).count() == 2

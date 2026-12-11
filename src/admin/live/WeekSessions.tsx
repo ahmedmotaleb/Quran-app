@@ -10,6 +10,7 @@ import * as A from './api';
 import { chip, errMsg, ReasonDialog, smallBtn } from './ui';
 import { teacherOptions } from './list';
 import { deviceZone, time24 } from '@/lib/time';
+import { csvCell } from '@/lib/csv';
 import { can, toast } from '../adminStore';
 import { SessionParticipantsDialog } from './Scheduling';
 import { CreateSessionDialog, EditSessionDialog } from './SessionDialogs';
@@ -30,7 +31,7 @@ const dateL = (d: string) => new Intl.DateTimeFormat('ar-EG', { timeZone: 'UTC',
 const pill = (r: A.WeekResult, l: string) => <span style={{ display: 'inline-block', padding: '3px 10px', borderRadius: 999, fontSize: 12, fontWeight: 700, background: TONE[r][0], color: TONE[r][1], whiteSpace: 'nowrap' }}>{l}</span>;
 
 function exportCsv(d: A.WeekReport) {
-  const q = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const q = csvCell;   // formula-like names and titles stay text in Excel (M2)
   const head = ['اليوم', 'الوقت (القاهرة)', 'المدة', 'المعلم', 'النوع', 'العنوان', 'النتيجة', 'الطلاب', 'حضور', 'غياب', 'بعذر', 'لم يُسجَّل'];
   const lines = d.results.map((s) => [dayTitle(s.starts_at), fmtTime(s.starts_at, TZ), s.minutes, s.teacher.name,
     `${s.kind_label}${s.weekly ? ' · أسبوعية' : ''}${s.circle ? ` · ${s.circle}` : ''}`, s.title || s.topic, s.result_label,

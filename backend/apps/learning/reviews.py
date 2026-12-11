@@ -81,6 +81,17 @@ def on_review_feedback(task: Assignment, fb: Feedback, actor) -> None:
     Assignment.objects.filter(pk=sch.source_id).update(next_review_on=sch.next_due)
 
 
+def students_possibly_due(student_ids):
+    """Ids (a subquery) of these students with an active schedule due by tomorrow in UTC, the latest local date
+    anywhere, whose last review task is not still open. A superset of those ensure_due() would create a task for."""
+    from django.db.models import Exists, OuterRef
+
+    open_task = Assignment.objects.filter(review_schedule=OuterRef("pk")).exclude(status=AssignmentStatus.ACCEPTED)
+    latest = timezone.now().date() + timedelta(days=1)
+    return (ReviewSchedule.objects.filter(student_id__in=student_ids, active=True, next_due__lte=latest)
+            .exclude(Exists(open_task)).values("student_id"))
+
+
 def ensure_due(student) -> int:
     """Create the review tasks that are due today or earlier. Idempotent; safe to call on every request."""
     today = _today(student)

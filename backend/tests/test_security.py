@@ -61,6 +61,77 @@ def test_account_locks_after_repeated_failures_from_any_ip(world, settings, clie
     assert "s1@" not in str(ev.data)
 
 
+def test_lockout_lasts_the_full_period_from_the_locking_failure(settings, monkeypatch):
+    """M5a: the lock is held for LOGIN_LOCKOUT_MINUTES from the failure that reaches the limit (the cache-based counter
+    reset its expiry to the 5-minute cache default on every increment)."""
+    from datetime import timedelta
+
+    from apps.accounts import views as v
+
+    settings.LOGIN_LOCKOUT_FAILURES, settings.LOGIN_LOCKOUT_MINUTES = 3, 15
+    t0 = timezone.now()
+    at = lambda minutes: monkeypatch.setattr(timezone, "now", lambda: t0 + timedelta(minutes=minutes))  # noqa: E731
+    for m in (0, 10, 14):  # inside one 15-minute window
+        at(m)
+        v._record_failure("victim@x.test")
+    for m, locked in ((14, True), (20, True), (28.9, True), (29.1, False)):
+        at(m)
+        assert v._locked("victim@x.test") is locked, m
+    at(40)  # a new window starts from one
+    v._record_failure("victim@x.test")
+    assert not v._locked("victim@x.test")
+    from apps.accounts.models import LoginFailure
+
+    assert LoginFailure.objects.get().failures == 1 and "victim" not in LoginFailure.objects.get().key
+
+
+def test_old_failures_outside_the_window_do_not_add_up(settings, monkeypatch):
+    from datetime import timedelta
+
+    from apps.accounts import views as v
+
+    settings.LOGIN_LOCKOUT_FAILURES, settings.LOGIN_LOCKOUT_MINUTES = 3, 15
+    t0 = timezone.now()
+    for m in (0, 10, 16):  # the third falls in a new window
+        monkeypatch.setattr(timezone, "now", lambda m=m: t0 + timedelta(minutes=m))
+        v._record_failure("v2@x.test")
+    assert not v._locked("v2@x.test")
+
+
+@pytest.mark.django_db(transaction=True)
+def test_concurrent_failures_are_all_counted(settings):
+    """M5a: 20 failures at once from separate database connections (as from several workers/instances) are counted
+    exactly, and the lock is announced once."""
+    import threading
+
+    from django.db import connection
+
+    from apps.accounts import views as v
+    from apps.accounts.models import LoginFailure
+    from apps.core.models import AuditEvent
+
+    settings.LOGIN_LOCKOUT_FAILURES = 20
+    go, errors = threading.Barrier(20), []
+
+    def guess():
+        try:
+            go.wait()
+            v._record_failure("victim@x.test")
+        except Exception as e:  # noqa: BLE001 — reported below
+            errors.append(e)
+        finally:
+            connection.close()
+
+    threads = [threading.Thread(target=guess) for _ in range(20)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert not errors
+    assert LoginFailure.objects.get().failures == 20 and v._locked("victim@x.test")
+    assert AuditEvent.objects.filter(action="auth.locked").count() == 1
+
+
 def test_successful_login_resets_the_counter(world, settings, client):
     settings.LOGIN_LOCKOUT_FAILURES = 3
     bad = {"email": "s1@x.test", "password": "wrong"}
@@ -169,3 +240,31 @@ def test_me_protected_fields_cannot_be_changed():
     u2.refresh_from_db()
     assert (u2.role, u2.status, u2.email, u2.mfa_enabled, u2.full_name) == (Role.STUDENT, AccountStatus.ACTIVE, "me-guard2@x.test", False, "اسم جديد")
     assert r.json()["role"] == "student"
+
+
+# ---- H1: the client address comes from the trusted proxy hop, never from what the client wrote ----------------
+def test_forged_forwarded_for_does_not_reset_the_throttle(db, client):
+    codes = [client.post("/api/v1/auth/password/forgot", {"email": f"nobody{i}@x.test"}, content_type="application/json",
+                         HTTP_X_FORWARDED_FOR=f"10.0.0.{i}, 203.0.113.7").status_code for i in range(7)]
+    assert codes[:5] == [200] * 5 and codes[-1] == 429
+
+
+def test_client_ip_uses_the_trusted_hop_and_ignores_garbage(rf, settings):
+    from apps.core.audit import client_ip
+
+    req = rf.get("/", HTTP_X_FORWARDED_FOR="1.2.3.4, 203.0.113.7", REMOTE_ADDR="169.254.1.1")
+    assert client_ip(req) == "203.0.113.7"
+    assert client_ip(rf.get("/", HTTP_X_FORWARDED_FOR="not-an-ip", REMOTE_ADDR="169.254.1.1")) == "169.254.1.1"
+    assert client_ip(None) is None
+    settings.REST_FRAMEWORK = {**settings.REST_FRAMEWORK, "NUM_PROXIES": 0}
+    assert client_ip(req) == "169.254.1.1"
+
+
+@pytest.mark.parametrize("url,param", [("/api/v1/assignments", "student"), ("/api/v1/submissions", "assignment")])
+def test_non_numeric_filters_are_a_400_not_a_500(world, url, param):
+    """L1: a malformed id in a list filter is a validation error, never an unhandled 500."""
+    c = client_for(world.t1)
+    for bad in ("abc", "1.5", "-1", "1 OR 1=1"):
+        r = c.get(url, {param: bad})
+        assert r.status_code == 400 and r.json()["code"] == "invalid", (bad, r.status_code)
+    assert c.get(url, {param: str(world.s1.pk)}).status_code == 200

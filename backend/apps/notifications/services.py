@@ -8,9 +8,12 @@ from .models import Notification
 log = logging.getLogger(__name__)
 
 
-def notify(recipient, kind: str, title: str, body: str = "", *, link: str = "", dedupe: str, data: dict | None = None) -> Notification | None:
+def notify(recipient, kind: str, title: str, body: str = "", *, link: str = "", dedupe: str, data: dict | None = None,
+           defer_push: bool = False) -> Notification | None:
     """Create an in-app notification once per (recipient, dedupe). Call it after commit (transaction.on_commit) so a
-    failed notification can never roll back the booking/grade that caused it. Failures never break the caller."""
+    failed notification can never roll back the booking/grade that caused it. Failures never break the caller.
+    `defer_push`: leave the push `pending` for the caller to hand to dispatch.dispatch() with the others of a bulk
+    send (H2); the hourly push_retry job is the safety net."""
     try:
         with transaction.atomic():
             n = Notification.objects.create(recipient=recipient, kind=kind, title=title, body=body[:500], link=link,
@@ -22,7 +25,8 @@ def notify(recipient, kind: str, title: str, body: str = "", *, link: str = "", 
         return None
     # The phone is told only once the surrounding transaction has COMMITTED (never for an action that rolls back).
     # Outside a transaction this runs at once. A crash before it runs leaves the notice `pending` for the hourly job.
-    transaction.on_commit(lambda: _push(n.pk))
+    if not defer_push:
+        transaction.on_commit(lambda: _push(n.pk))
     return n
 
 
@@ -58,8 +62,15 @@ def ensure_session_reminders(user) -> int:
     qs = Booking.objects.filter(status=Booking.Status.CONFIRMED, occurrence__starts_at__gt=now,
                                 occurrence__starts_at__lte=now + timedelta(hours=24)).select_related("occurrence__teacher", "student")
     qs = qs.filter(student=user) if user.role == "student" else qs.filter(occurrence__teacher=user) if user.role == "teacher" else qs.none()
+    bookings = list(qs)
+    # Reminders that already exist are skipped here: re-inserting them on every minute poll only failed on the dedupe
+    # key (a failed INSERT per upcoming session per open app, M7).
+    have = set(Notification.objects.filter(recipient=user, dedupe_key__in=[f"booking:{b.pk}:reminder" for b in bookings])
+               .values_list("dedupe_key", flat=True)) if bookings else set()
     made = 0
-    for b in qs:
+    for b in bookings:
+        if f"booking:{b.pk}:reminder" in have:
+            continue
         when = local_when(b.occurrence.starts_at, user.timezone)
         other = b.occurrence.teacher.display_name if user.role == "student" else b.student.full_name
         made += bool(notify(user, "session_reminder", "تذكير بجلسة قادمة", f"مع {other} · {when}", link="/sessions",

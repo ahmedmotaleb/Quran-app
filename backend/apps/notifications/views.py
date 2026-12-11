@@ -46,11 +46,21 @@ class UnreadCount(APIView):
                          "assignment_rev": assignment_rev(request.user)})
 
 
+_soon_tick_after = 0.0   # this process tries the shared cache at most once a minute (M7)
+
+
 def _soon_tick() -> None:
     """Safety net for the 15-minute session reminders (apps/scheduling/reminders.py): while anyone has HALQA open, the
-    due reminders are checked at most once a minute (shared cache), so a missed T−15 alarm is caught before the start."""
+    due reminders are checked at most once a minute (shared cache), so a missed T−15 alarm is caught before the start.
+    Each process asks the shared cache (a database table when deployed) at most once a minute, not on every poll."""
+    global _soon_tick_after
+    import time
+
     from django.core.cache import cache
 
+    if time.monotonic() < _soon_tick_after:
+        return
+    _soon_tick_after = time.monotonic() + 60
     if cache.add("session_soon_tick", 1, 60):
         try:
             from apps.scheduling.reminders import send_due
@@ -109,7 +119,29 @@ class PushConfig(APIView):
                          "devices": PushSubscription.objects.filter(user=request.user, active=True).count()})
 
 
+def allowed_push_endpoint(ep: str) -> bool:
+    """An https URL on one of PUSH_ALLOWED_HOSTS (default port only): the server only ever POSTs to real push
+    services, never to an address a user typed (M4)."""
+    from urllib.parse import urlsplit
+
+    try:
+        u = urlsplit(ep)
+        host, port = (u.hostname or "").lower(), u.port
+    except ValueError:
+        return False
+    if u.scheme != "https" or not host or port not in (None, 443):
+        return False
+    for allowed in settings.PUSH_ALLOWED_HOSTS:
+        if allowed.startswith("*.") and host.endswith(allowed[1:]) and host != allowed[2:]:
+            return True
+        if host == allowed:
+            return True
+    return False
+
+
 class PushSubscriptions(APIView):
+    throttle_scope = "push_subscribe"
+
     def post(self, request):
         from apps.accounts.social import current_session
 
@@ -119,6 +151,20 @@ class PushSubscriptions(APIView):
         keys = request.data.get("keys") or {}
         if not ep.startswith("https://") or len(ep) > 1000 or not keys.get("p256dh") or not keys.get("auth"):
             raise ApiError("invalid", "تحقق من البيانات المُدخلة.", 400, {"endpoint": ["اشتراك غير صالح."]})
+        if not allowed_push_endpoint(ep):
+            msg = "خدمة الإشعارات في هذا المتصفح غير مدعومة. استخدم Chrome أو Edge أو Firefox أو Safari."
+            raise ApiError("push_service_not_allowed", msg, 400, {"endpoint": [msg]})
+        # At most PUSH_MAX_DEVICES_PER_USER active devices (M4): a new one switches off the one used longest ago (last
+        # successful push, else when it was registered). Switched off, not deleted: it comes back if that browser
+        # registers again. Re-registering a device the account already has switches nothing off.
+        from django.db.models.functions import Coalesce
+
+        others = PushSubscription.objects.filter(user=request.user, active=True).exclude(endpoint=ep)
+        extra = others.count() - (settings.PUSH_MAX_DEVICES_PER_USER - 1)
+        if extra > 0:
+            oldest = list(others.annotate(used=Coalesce("last_success_at", "created_at")).order_by("used", "pk")
+                          .values_list("pk", flat=True)[:extra])
+            PushSubscription.objects.filter(pk__in=oldest).update(active=False, last_failure="replaced")
         device = str(request.headers.get("User-Agent", ""))[:120]
         # An endpoint belongs to one browser: if another account used it on a shared device, it moves to this one.
         # (Re)registering switches the device back on: a new subscription, or the same one after a failure.
@@ -362,13 +408,45 @@ class PushRotate(APIView):
         old, new = d.get("old") or {}, d.get("new") or {}
         ok, nk = old.get("keys") or {}, new.get("keys") or {}
         ep = str(new.get("endpoint", ""))
-        if not (ep.startswith("https://") and len(ep) <= 1000 and nk.get("p256dh") and nk.get("auth")):
+        # Same host allowlist as a new registration (M4): rotation must not point a device at an arbitrary URL.
+        if not (allowed_push_endpoint(ep) and len(ep) <= 1000 and nk.get("p256dh") and nk.get("auth")):
             return Response(status=204)
         row = PushSubscription.objects.filter(endpoint=str(old.get("endpoint", "")), p256dh=str(ok.get("p256dh", "")), auth=str(ok.get("auth", ""))).first()
         if row is None or (row.endpoint != ep and PushSubscription.objects.filter(endpoint=ep).exists()):
             return Response(status=204)
-        PushSubscription.objects.filter(pk=row.pk).update(endpoint=ep, p256dh=str(nk["p256dh"])[:200], auth=str(nk["auth"])[:100],
-                                                          active=True, failures=0, last_failure="", last_failure_at=None)
+        fields = {"endpoint": ep, "p256dh": str(nk["p256dh"])[:200], "auth": str(nk["auth"])[:100]}
+        # A device the cap switched off ("replaced") stays off: rotation must not bring the account over
+        # PUSH_MAX_DEVICES_PER_USER. It comes back only through a new registration, which applies the cap.
+        if row.last_failure != "replaced":
+            fields.update(active=True, failures=0, last_failure="", last_failure_at=None)
+        PushSubscription.objects.filter(pk=row.pk).update(**fields)
         push.log.info("push_subscription_rotated", extra={"family": push.device_family(row.device)})
         return Response(status=204)
 
+
+
+class InternalPushDispatch(APIView):
+    """POST {"ids": [...]}, called by Cloud Tasks (dispatch.enqueue) with the shared secret header X-Halqa-Task: sends
+    the pushes of those pending notices within dispatch.BUDGET_SECONDS and re-enqueues the rest (H2). Each notice is
+    claimed first, so a retried task sends nothing twice. No user session involved."""
+
+    authentication_classes: list = []
+    permission_classes: list = []
+    throttle_classes: list = []
+
+    def post(self, request):
+        import hmac
+
+        from . import dispatch
+
+        secret = getattr(settings, "REMINDER_TASKS_SECRET", "")
+        given = request.headers.get("X-Halqa-Task", "")
+        if not secret or not hmac.compare_digest(given.encode(), secret.encode()):
+            raise ApiError("not_found", "العنصر المطلوب غير موجود.", 404)
+        raw = request.data.get("ids") if isinstance(request.data, dict) else None
+        ids = [int(x) for x in (raw if isinstance(raw, list) else []) if isinstance(x, int) and not isinstance(x, bool) and x > 0]
+        ids = ids[:dispatch.CHUNK]
+        left = dispatch.deliver_ids(ids, budget=dispatch.BUDGET_SECONDS)
+        if left and not dispatch.enqueue(left):
+            pass  # still `pending`: the hourly push_retry job sends them
+        return Response({"processed": len(ids) - len(left), "remaining": len(left)})

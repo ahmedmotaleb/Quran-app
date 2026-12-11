@@ -219,8 +219,12 @@ REST_FRAMEWORK = {
         "quran_audio": env("THROTTLE_QURAN_AUDIO", "120/min"),
         "support": env("THROTTLE_SUPPORT", "20/hour"),
         "push_receipt": env("THROTTLE_PUSH_RECEIPT", "120/min"),  # delivery receipts from phones' service workers (per IP)
+        "push_subscribe": env("THROTTLE_PUSH_SUBSCRIBE", "30/hour"),  # registering / removing this device (per user)
         "diag": env("THROTTLE_DIAG", "60/hour"),  # client diagnostics (recording on real phones)  # new tickets and replies, per user
     },
+    # Proxies in front of the app that append to X-Forwarded-For (Cloud Run's front end: 1). The client address is the
+    # entry this many places from the right; anything a client writes further left is ignored. 0 = REMOTE_ADDR only.
+    "NUM_PROXIES": int(env("TRUSTED_PROXY_COUNT", "1") or 0),
     "EXCEPTION_HANDLER": "apps.core.exceptions.api_exception_handler",
     "DEFAULT_RENDERER_CLASSES": ["rest_framework.renderers.JSONRenderer"],
     "TEST_REQUEST_DEFAULT_FORMAT": "json",
@@ -250,6 +254,17 @@ ANDROID_CERT_SHA256 = [x.strip().upper() for x in (env("ANDROID_CERT_SHA256", ""
 REMINDER_TASKS_QUEUE = env("REMINDER_TASKS_QUEUE", "")
 REMINDER_TASKS_URL = env("REMINDER_TASKS_URL", "")
 REMINDER_TASKS_SECRET = env("REMINDER_TASKS_SECRET", "")
+# Bulk push fan-out (H2; apps/notifications/dispatch.py). PUSH_TASKS_URL = https://<service>/api/v1/internal/push-dispatch
+# turns on Cloud Tasks delivery (queue: PUSH_TASKS_QUEUE, else REMINDER_TASKS_QUEUE; secret: REMINDER_TASKS_SECRET).
+# Empty: pushes are sent in the request. PUSH_PARALLEL_DEVICES: one user's devices sent at once.
+PUSH_TASKS_URL = env("PUSH_TASKS_URL", "")
+PUSH_TASKS_QUEUE = env("PUSH_TASKS_QUEUE", "")
+PUSH_PARALLEL_DEVICES = int(env("PUSH_PARALLEL_DEVICES", "8") or 8)
+# Push subscriptions are accepted only for these push-service hosts (M4): exact names, or "*.example.com" for any
+# subdomain. Default: Google FCM (Chrome, Edge on Android, Samsung Internet, Opera), Mozilla, Apple, Microsoft WNS.
+PUSH_ALLOWED_HOSTS = [h.strip().lower() for h in (env("PUSH_ALLOWED_HOSTS", "fcm.googleapis.com,*.push.services.mozilla.com,"
+                      "web.push.apple.com,*.notify.windows.com") or "").split(",") if h.strip()]
+PUSH_MAX_DEVICES_PER_USER = int(env("PUSH_MAX_DEVICES_PER_USER", "10") or 10)  # active devices per account
 VAPID_SUBJECT = env("VAPID_SUBJECT", "") or (APP_URL or "mailto:admin@example.invalid")
 
 # Admin accounts must have two-step verification before using admin APIs (default on in staging/production).

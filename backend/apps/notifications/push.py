@@ -181,28 +181,37 @@ def receipt_sub(token: str) -> int | None:
         return None
 
 
-def send_one(sub, payload: dict, *, kind: str = "") -> tuple[bool, str]:
-    """Deliver to one device. Returns (delivered, failure category or ""). Keeps the row's state: success time,
-    failure category and time; removes it when the push service says it is gone; switches it off when it can never
-    work again (other keys) or after MAX_FAILURES temporary failures in a row. Never raises; never logs the endpoint."""
+def _post(sub, data: str) -> tuple[bool, int | None, str]:
+    """The push-service call alone: no database access, so it is safe on a worker thread (deliver() sends one user's
+    devices in parallel). Returns (accepted, HTTP status, failure category or ""). Never raises."""
     from pywebpush import WebPushException, webpush
 
-    from .models import PushSubscription
-
-    # `r`: a signed, short-lived receipt token for THIS device, so its service worker can report that the push arrived
-    # and whether Android displayed it (views.PushReceipt). It identifies nothing outside this server.
-    data = json.dumps({**payload, "r": receipt_token(sub.pk)}, ensure_ascii=False)
-    fam = device_family(sub.device)
     try:
         webpush(subscription_info={"endpoint": sub.endpoint, "keys": {"p256dh": sub.p256dh, "auth": sub.auth}}, data=data,
                 vapid_private_key=settings.VAPID_PRIVATE_KEY, vapid_claims={"sub": settings.VAPID_SUBJECT}, ttl=6 * 3600, timeout=3,
                 headers=PUSH_HEADERS)
     except WebPushException as e:
         status = getattr(e.response, "status_code", None)
-        cat = failure_category(status, e)
+        return False, status, failure_category(status, e)
     except Exception as e:  # noqa: BLE001 — a push problem must never break the action that caused it
-        status, cat = None, failure_category(None, e)
-    else:
+        return False, None, failure_category(None, e)
+    return True, None, ""
+
+
+def _data(sub, payload: dict) -> str:
+    # `r`: a signed, short-lived receipt token for THIS device, so its service worker can report that the push arrived
+    # and whether Android displayed it (views.PushReceipt). It identifies nothing outside this server.
+    return json.dumps({**payload, "r": receipt_token(sub.pk)}, ensure_ascii=False)
+
+
+def _record(sub, accepted: bool, status: int | None, cat: str, *, kind: str = "") -> tuple[bool, str]:
+    """Keep the device row's state after a send: success time, failure category and time; removes it when the push
+    service says it is gone; switches it off when it can never work again (other keys) or after MAX_FAILURES temporary
+    failures in a row. Runs on the caller's thread. Never logs the endpoint."""
+    from .models import PushSubscription
+
+    fam = device_family(sub.device)
+    if accepted:
         PushSubscription.objects.filter(pk=sub.pk).update(last_success_at=timezone.now(), failures=0, last_failure="")
         log.info("push_sent", extra={"family": fam, "category": kind.split("_")[0]})
         return True, ""
@@ -217,6 +226,25 @@ def send_one(sub, payload: dict, *, kind: str = "") -> tuple[bool, str]:
                                                           active=False if off else sub.active)
         log.warning("push_failed", extra={"status": status, "category": cat, "family": fam, "switched_off": off})
     return False, cat
+
+
+def send_one(sub, payload: dict, *, kind: str = "") -> tuple[bool, str]:
+    """Deliver to one device. Returns (delivered, failure category or ""). Never raises."""
+    return _record(sub, *_post(sub, _data(sub, payload)), kind=kind)
+
+
+def send_many(subs: list, payload: dict, *, kind: str = "") -> list[tuple[bool, str]]:
+    """send_one for each device, the push-service calls in parallel (at most PUSH_PARALLEL_DEVICES at once) so one
+    user's phones cost one round trip, not one each (H2). Database writes and logs stay on the caller's thread."""
+    if len(subs) <= 1:
+        return [send_one(s, payload, kind=kind) for s in subs]
+    from concurrent.futures import ThreadPoolExecutor
+
+    datas = [_data(s, payload) for s in subs]
+    workers = max(1, min(int(getattr(settings, "PUSH_PARALLEL_DEVICES", 8) or 1), len(subs)))
+    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="push") as ex:
+        results = list(ex.map(_post, subs, datas))
+    return [_record(s, *r, kind=kind) for s, r in zip(subs, results)]
 
 
 # Temporary failures worth another try (the hourly job); anything else is final for that device.
@@ -282,8 +310,7 @@ def deliver(notification) -> int:
     else:
         payload = payload_for(n.kind, n.link, n.pk, admin_section=_admin_section(n, u.role))
     ok, again, last = 0, [], ""
-    for sub in subs:
-        good, cat = send_one(sub, payload, kind=n.kind)
+    for sub, (good, cat) in zip(subs, send_many(subs, payload, kind=n.kind)):
         if good:
             ok += 1
         else:
@@ -322,7 +349,7 @@ def retry_pending(now=None) -> dict:
     qs = Notification.objects.filter(push_status__in=("pending", "retry"), created_at__gte=since, push_attempts__lt=PUSH_ATTEMPTS)
     qs = qs.filter(models_q_stale(stale))
     for n in qs.order_by("created_at")[:500]:
-        if not Notification.objects.filter(pk=n.pk, push_status=n.push_status, push_attempts=n.push_attempts).update(push_at=now):
+        if not Notification.objects.filter(pk=n.pk, push_status=n.push_status, push_attempts=n.push_attempts, push_at=n.push_at).update(push_at=now):
             continue  # claimed by another run
         out["retried"] += 1
         out["accepted"] += deliver(n)

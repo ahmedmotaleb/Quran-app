@@ -88,7 +88,7 @@ def seed_sunnah(actor=None) -> dict:
     from .models import Dhikr
 
     out = {"created": 0, "existing": 0}
-    for e in json.loads(SUNNAH_FILE.read_text())["entries"]:
+    for e in json.loads(SUNNAH_FILE.read_text(encoding="utf-8"))["entries"]:
         if Dhikr.objects.filter(source_type="hadith", hadith_collection=e["hadith_collection"], hadith_number=e["hadith_number"], text=e["text"]).exists():
             out["existing"] += 1
             continue

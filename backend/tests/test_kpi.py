@@ -128,3 +128,12 @@ def test_new_teacher_waiting_for_approval_counts(world):
     t.teacher_profile.save()
     k = client_for(world.admin).get(KPI).json()["kpis"]
     assert k["pending_teacher_approvals"] == 1 and k["active_teachers"] == 2
+
+
+def test_csv_export_keeps_formula_like_names_as_text(world, data):
+    """M2: a name typed as a spreadsheet formula is exported as text (leading apostrophe), never evaluated."""
+    world.t1.full_name = '=HYPERLINK("https://evil.example","x")'
+    world.t1.save(update_fields=["full_name"])
+    r = client_for(world.admin).post(WL + "/export", {"teacher": world.t1.pk}, format="json")
+    body = r.content.decode("utf-8-sig")
+    assert "'=HYPERLINK(" in body and '\n=HYPERLINK(' not in body and ',=HYPERLINK(' not in body

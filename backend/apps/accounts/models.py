@@ -443,3 +443,17 @@ class LoginSession(models.Model):
     class Meta:
         db_table = "accounts_login_session"
         indexes = [models.Index(fields=["user", "ended_at"])]
+
+
+class LoginFailure(models.Model):
+    """Per-account failed sign-in / authenticator attempts (views._record_failure). Counted in the database with one
+    atomic statement, so concurrent guesses on any instance are never under-counted. `key` is a hash of the address:
+    no email is stored. Failures count within LOGIN_LOCKOUT_MINUTES of the first; the one that reaches the limit locks
+    the account for a full LOGIN_LOCKOUT_MINUTES (`expires_at`)."""
+
+    key = models.CharField(max_length=64, unique=True)
+    failures = models.PositiveIntegerField(default=0)
+    expires_at = models.DateTimeField(db_index=True)
+
+    class Meta:
+        db_table = "accounts_login_failure"

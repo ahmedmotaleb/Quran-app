@@ -229,10 +229,12 @@ class AdminTeacherWorkloadExport(APIView):
         w = csv.writer(buf)
         w.writerow(["المعلم", "معتمد", "طلاب مرتبطون", "طلاب الحلقات", "جلسات قادمة", "مواعيد متاحة", "نسبة الإشغال", "بانتظار التقييم",
                     f"متأخرة > {REVIEW_SLA_HOURS} ساعة", "اعتذارات معلقة", "أخطاء مفتوحة", "نسبة الحضور", "نسبة الغياب"])
+        from .csvsafe import safe_row
+
         for r in rows:
-            w.writerow([r["teacher"]["name"], "نعم" if r["teacher"]["approved"] else "لا", r["active_students"], r["circle_students"],
-                        r["upcoming_sessions"], r["available_slots"], pct(r["utilization"]), r["awaiting_review"], r["overdue_feedback"],
-                        r["pending_excuses"], r["unresolved_mistakes"], pct(r["attendance_rate"]), pct(r["no_show_rate"])])
+            w.writerow(safe_row([r["teacher"]["name"], "نعم" if r["teacher"]["approved"] else "لا", r["active_students"], r["circle_students"],
+                                 r["upcoming_sessions"], r["available_slots"], pct(r["utilization"]), r["awaiting_review"], r["overdue_feedback"],
+                                 r["pending_excuses"], r["unresolved_mistakes"], pct(r["attendance_rate"]), pct(r["no_show_rate"])]))
         audit("admin.export", actor=request.user, request=request, resource="teacher_workload", mode="filter", rows=len(rows), filter=_range(f))
         resp = HttpResponse("\ufeff" + buf.getvalue(), content_type="text/csv; charset=utf-8")
         resp["Content-Disposition"] = f'attachment; filename="teacher-workload-{f["from"]}-{f["to"]}.csv"'

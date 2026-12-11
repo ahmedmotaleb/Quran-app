@@ -843,7 +843,8 @@ function PendingExcusesPanel() {
 const FAMILY: Record<string, string> = { android: 'Android', ios: 'iPhone / iPad', 'desktop-chrome': 'Chrome (كمبيوتر)', 'desktop-edge': 'Edge (كمبيوتر)',
   'desktop-firefox': 'Firefox (كمبيوتر)', 'desktop-safari': 'Safari (كمبيوتر)', other: 'متصفح آخر' };
 const FAIL: Record<string, string> = { unauthorized: 'مفاتيح الإشعارات تغيّرت (يُعاد الاشتراك عند فتح التطبيق)', rate_limited: 'خدمة الإشعارات طلبت التمهّل',
-  push_service: 'خطأ مؤقت في خدمة الإشعارات', network: 'تعذّر الاتصال بخدمة الإشعارات', too_large: 'رسالة كبيرة', other: 'خطأ غير معروف' };
+  push_service: 'خطأ مؤقت في خدمة الإشعارات', network: 'تعذّر الاتصال بخدمة الإشعارات', too_large: 'رسالة كبيرة', other: 'خطأ غير معروف',
+  replaced: 'أُوقف: حلّ محله جهاز أحدث (الحد الأقصى للأجهزة)' };
 
 /** Safe device facts only (no endpoint, keys or browser string) and «إرسال إشعار تجريبي». */
 function PushDevices({ id }: { id: number }) {

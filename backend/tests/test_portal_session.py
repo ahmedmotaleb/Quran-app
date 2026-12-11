@@ -50,3 +50,27 @@ def test_password_change_ends_the_portal_session(world):
     world.admin.set_password(PW + "-new")
     world.admin.save()
     assert c.get("/api/v1/me", **PORTAL).status_code in (401, 403)
+
+
+def test_password_change_in_the_portal_keeps_both_sessions(world, settings):
+    """L2: changing the password in the portal re-signs the portal session and never writes the admin's hash into
+    the learner session on the same device."""
+    settings.ADMIN_REQUIRE_MFA = False
+    c = APIClient(enforce_csrf_checks=True)
+    assert c.post("/api/v1/auth/login", {"email": world.s1.email, "password": PW, "client": "web"}, format="json",
+                  HTTP_X_CSRFTOKEN=csrf(c)).status_code == 200
+    assert c.post("/api/v1/admin/auth/login", {"email": world.admin.email, "password": PW, "client": "web"}, format="json",
+                  HTTP_X_CSRFTOKEN=csrf(c), **PORTAL).status_code == 200
+    r = c.post("/api/v1/auth/password/change", {"current_password": PW, "new_password": "another-Strong-pass-42"}, format="json",
+               HTTP_X_CSRFTOKEN=csrf(c), **PORTAL)
+    assert r.status_code == 204
+    assert c.get("/api/v1/me", **PORTAL).json()["role"] == "admin"     # the admin stays signed in to the portal
+    assert c.get("/api/v1/me").json()["role"] == "student"            # the student on this device too
+
+
+def test_password_change_in_the_learner_app_is_unchanged(world):
+    c = APIClient(enforce_csrf_checks=True)
+    c.post("/api/v1/auth/login", {"email": world.s1.email, "password": PW, "client": "web"}, format="json", HTTP_X_CSRFTOKEN=csrf(c))
+    assert c.post("/api/v1/auth/password/change", {"current_password": PW, "new_password": "another-Strong-pass-42"}, format="json",
+                  HTTP_X_CSRFTOKEN=csrf(c)).status_code == 204
+    assert c.get("/api/v1/me").json()["role"] == "student"

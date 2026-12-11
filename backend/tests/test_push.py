@@ -9,7 +9,7 @@ from apps.notifications.services import notify
 from .conftest import client_for
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("commit_now")]
-SUB = {"endpoint": "https://push.example.test/abc", "keys": {"p256dh": "BPk3", "auth": "a1"}}
+SUB = {"endpoint": "https://fcm.googleapis.com/fcm/send/abc", "keys": {"p256dh": "BPk3", "auth": "a1"}}
 
 
 def key_pair():
@@ -129,7 +129,7 @@ def test_every_kind_in_use_has_generic_text_and_no_private_details(world, keys, 
 def test_logout_removes_this_devices_subscription(world, keys):
     c = client_for(world.s1)
     c.post("/api/v1/push/subscriptions", SUB, format="json")
-    other = {**SUB, "endpoint": "https://push.example.test/other"}
+    other = {**SUB, "endpoint": "https://fcm.googleapis.com/fcm/send/other"}
     c.post("/api/v1/push/subscriptions", other, format="json")
     assert c.post("/api/v1/auth/logout", {"push_endpoint": SUB["endpoint"]}, format="json").status_code == 204
     assert list(PushSubscription.objects.values_list("endpoint", flat=True)) == [other["endpoint"]]
@@ -175,3 +175,96 @@ def test_real_request_carries_the_urgency_header(world, keys, monkeypatch):
     ok, _ = push.send_one(sub, push.TEST, kind="test")
     h = {k.lower(): str(v) for k, v in sent.items()}
     assert ok and h.get("urgency") == "high" and h.get("ttl") == str(6 * 3600)
+
+
+# ---- M4: only real push services, a few devices per account ------------------------------------------------------------
+@pytest.mark.parametrize("ep", ["https://fcm.googleapis.com/fcm/send/x1", "https://updates.push.services.mozilla.com/wpush/v2/x1",
+                                "https://web.push.apple.com/QOx1", "https://wns2-par02p.notify.windows.com/w/?token=x1"])
+def test_major_push_services_are_accepted(world, keys, ep):
+    assert client_for(world.s1).post("/api/v1/push/subscriptions", {**SUB, "endpoint": ep}, format="json").status_code == 201
+
+
+@pytest.mark.parametrize("ep", ["https://evil.example/x", "https://fcm.googleapis.com.evil.example/x", "https://evil.example/fcm.googleapis.com/x",
+                                "https://fcm.googleapis.com:8443/x", "https://push.services.mozilla.com.evil.example/x", "https://169.254.169.254/x",
+                                "https://notify.windows.com.evil.example/x"])
+def test_other_hosts_are_refused_with_a_clear_400(world, keys, ep):
+    r = client_for(world.s1).post("/api/v1/push/subscriptions", {**SUB, "endpoint": ep}, format="json")
+    assert r.status_code == 400 and r.json()["code"] == "push_service_not_allowed"
+    assert "خدمة الإشعارات" in r.json()["message"]
+    assert not PushSubscription.objects.filter(endpoint=ep).exists()
+
+
+def test_allowed_hosts_are_configurable(world, keys, settings):
+    settings.PUSH_ALLOWED_HOSTS = ["push.example.test", "*.push.example.org"]
+    c = client_for(world.s1)
+    assert c.post("/api/v1/push/subscriptions", {**SUB, "endpoint": "https://push.example.test/a"}, format="json").status_code == 201
+    assert c.post("/api/v1/push/subscriptions", {**SUB, "endpoint": "https://eu.push.example.org/a"}, format="json").status_code == 201
+    assert c.post("/api/v1/push/subscriptions", {**SUB, "endpoint": "https://push.example.org/a"}, format="json").status_code == 400
+    assert c.post("/api/v1/push/subscriptions", SUB, format="json").status_code == 400          # FCM no longer listed
+
+
+def test_a_new_device_over_the_cap_replaces_the_least_recently_used(world, keys, settings):
+    """M4: at PUSH_MAX_DEVICES_PER_USER active devices, a new one is accepted and the device used longest ago (last
+    successful push, else when it was registered) is switched off."""
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    settings.PUSH_MAX_DEVICES_PER_USER = 3
+    c = client_for(world.s1)
+    eps = [f"https://fcm.googleapis.com/fcm/send/d{i}" for i in range(5)]
+    for ep in eps[:3]:
+        assert c.post("/api/v1/push/subscriptions", {**SUB, "endpoint": ep}, format="json").status_code == 201
+    now = timezone.now()
+    PushSubscription.objects.filter(endpoint=eps[0]).update(last_success_at=now - timedelta(minutes=1))   # used just now
+    PushSubscription.objects.filter(endpoint=eps[1]).update(last_success_at=now - timedelta(days=30))     # used long ago
+    PushSubscription.objects.filter(endpoint=eps[2]).update(created_at=now - timedelta(days=2))           # never used, newer
+    r = c.post("/api/v1/push/subscriptions", {**SUB, "endpoint": eps[3]}, format="json")
+    assert r.status_code == 201
+    active = set(PushSubscription.objects.filter(user=world.s1, active=True).values_list("endpoint", flat=True))
+    assert active == {eps[0], eps[2], eps[3]}                                       # d1 (oldest use) switched off, not deleted
+    assert PushSubscription.objects.filter(endpoint=eps[1], active=False).exists()
+    PushSubscription.objects.filter(endpoint=eps[2]).update(created_at=now - timedelta(days=60))          # now the oldest
+    assert c.post("/api/v1/push/subscriptions", {**SUB, "endpoint": eps[4]}, format="json").status_code == 201
+    assert set(PushSubscription.objects.filter(user=world.s1, active=True).values_list("endpoint", flat=True)) == {eps[0], eps[3], eps[4]}
+    assert c.post("/api/v1/push/subscriptions", {**SUB, "endpoint": eps[0]}, format="json").status_code == 201   # re-registering
+    assert PushSubscription.objects.filter(user=world.s1, active=True).count() == 3                       # switches nothing off
+    assert client_for(world.s2).post("/api/v1/push/subscriptions", {**SUB, "endpoint": "https://fcm.googleapis.com/fcm/send/s2"},
+                                     format="json").status_code == 201                                     # per account
+
+
+def test_rotation_to_a_host_outside_the_allowlist_changes_nothing(world, keys):
+    """M4: /push/rotate (no session) obeys the same host allowlist as a new registration."""
+    from rest_framework.test import APIClient
+
+    assert client_for(world.s1).post("/api/v1/push/subscriptions", SUB, format="json").status_code == 201
+    before = PushSubscription.objects.values("endpoint", "p256dh", "auth", "active").get(user=world.s1)
+    anon = APIClient()
+    for ep in ("https://attacker.example/hook", "https://fcm.googleapis.com:8443/fcm/send/x", "http://fcm.googleapis.com/fcm/send/x",
+               "https://googleapis.com/x", "https://evil.fcm.googleapis.com.attacker.example/x"):
+        r = anon.post("/api/v1/push/rotate", {"old": SUB, "new": {"endpoint": ep, "keys": {"p256dh": "NEW", "auth": "n1"}}}, format="json")
+        assert r.status_code == 204
+        assert PushSubscription.objects.values("endpoint", "p256dh", "auth", "active").get(user=world.s1) == before, ep
+    good = "https://fcm.googleapis.com/fcm/send/rotated"                                      # an allowed host still rotates
+    anon.post("/api/v1/push/rotate", {"old": SUB, "new": {"endpoint": good, "keys": {"p256dh": "NEW", "auth": "n1"}}}, format="json")
+    assert PushSubscription.objects.get(user=world.s1).endpoint == good
+
+
+def test_rotating_a_replaced_device_does_not_go_over_the_cap(world, keys, settings):
+    """M4: a device the cap switched off ("replaced") stays off when its browser rotates the subscription."""
+    from rest_framework.test import APIClient
+
+    settings.PUSH_MAX_DEVICES_PER_USER = 2
+    c = client_for(world.s1)
+    eps = [f"https://fcm.googleapis.com/fcm/send/c{i}" for i in range(3)]
+    for ep in eps:
+        assert c.post("/api/v1/push/subscriptions", {**SUB, "endpoint": ep}, format="json").status_code == 201
+    old = PushSubscription.objects.get(endpoint=eps[0])
+    assert not old.active and old.last_failure == "replaced"
+    new = "https://fcm.googleapis.com/fcm/send/c0-rotated"
+    r = APIClient().post("/api/v1/push/rotate", {"old": {**SUB, "endpoint": eps[0]},
+                                                 "new": {"endpoint": new, "keys": {"p256dh": "NEW", "auth": "n1"}}}, format="json")
+    assert r.status_code == 204
+    old.refresh_from_db()
+    assert old.endpoint == new and not old.active and old.last_failure == "replaced"            # keys follow, still off
+    assert PushSubscription.objects.filter(user=world.s1, active=True).count() == 2

@@ -187,12 +187,14 @@ class S3Storage:
 _check_cache: dict = {}
 
 
-def storage_status() -> str:
-    """For /api/ready: "not_configured", "configured" (local) or the S3 bucket check, cached for a minute."""
+def storage_check() -> str:
+    """The bucket check with its diagnosis: "not_configured", "configured" or "error: <what to fix>", cached for a
+    minute. Internal only (it can name buckets and settings): the server log shows it when the check fails."""
     if settings.MEDIA_STORAGE == "none":
         return "not_configured"
     if settings.MEDIA_STORAGE == "local":
         return "configured"
+    import logging
     import time
 
     now = time.monotonic()
@@ -202,7 +204,15 @@ def storage_status() -> str:
         except ImproperlyConfigured:
             result = "incomplete settings (STORAGE_BUCKET, STORAGE_ACCESS_KEY_ID, STORAGE_SECRET_ACCESS_KEY)"
         _check_cache.update(at=now, result="configured" if result == "ok" else "error: " + result)
+        if result != "ok":
+            logging.getLogger(__name__).error("storage_check_failed", extra={"detail": _check_cache["result"]})
     return _check_cache["result"]
+
+
+def storage_status() -> str:
+    """For anonymous /api/ready: "not_configured", "configured" or "error" (details: storage_check, server log)."""
+    st = storage_check()
+    return "error" if st.startswith("error") else st
 
 
 @functools.cache

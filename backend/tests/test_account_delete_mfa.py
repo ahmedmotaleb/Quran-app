@@ -255,3 +255,15 @@ def test_audit_holds_no_personal_data(world, owner):
         assert secret not in dump
     ev = AuditEvent.objects.filter(action="admin.user_deleted").order_by("id").first()
     assert set(ev.data) == {"role", "mode", "recordings_removed"} and ev.actor_id == owner.pk and ev.created_at
+
+
+def test_fresh_code_guessing_is_limited_by_the_account_lockout(owner, world, settings):
+    """M5a: wrong fresh-MFA codes count towards the sign-in lockout; once locked, even the right code is refused."""
+    settings.LOGIN_LOCKOUT_FAILURES = 3
+    for _ in range(3):
+        r = delete(owner, [world.s2.pk], otp="000000")
+        assert r.status_code == 403 and r.json()["code"] == "fresh_mfa_invalid"
+    r = delete(owner, [world.s2.pk], otp=code(owner))
+    assert r.status_code == 429 and r.json()["code"] == "account_locked"
+    assert User.objects.get(pk=world.s2.pk).status != AccountStatus.DELETED
+    assert AuditEvent.objects.filter(action="auth.mfa_failed", actor=owner, data__step="fresh").count() == 3

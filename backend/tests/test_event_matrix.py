@@ -30,25 +30,38 @@ ADMIN_REQ = "/api/v1/admin/teacher-requests"
 
 
 class Phones:
-    """Every push that reached the push-service boundary: (recipient email, payload)."""
+    """Every push that reached the push-service boundary: (recipient email, payload). One user's devices are sent to in
+    parallel (H2), so `fail` may name devices by endpoint, and the mock itself never touches the database (worker
+    threads do not see the test's transaction); recipients are looked up when `sent` is read."""
 
     def __init__(self, monkeypatch, fail=None):
+        import threading
+
         import pywebpush
 
-        self.sent, self.fail = [], fail
-        by_ep = {}
+        self.raw, self.fail, self._by_ep, lock = [], fail, {}, threading.Lock()
 
         def webpush(subscription_info, data, **kw):
             ep = subscription_info["endpoint"]
-            if self.fail:
-                status = self.fail.pop(0) if isinstance(self.fail, list) else self.fail
+            with lock:
+                if isinstance(self.fail, dict):
+                    status = self.fail.get(ep)
+                elif self.fail:
+                    status = self.fail.pop(0) if isinstance(self.fail, list) else self.fail
+                else:
+                    status = None
                 if status:
                     raise pywebpush.WebPushException("x", response=type("R", (), {"status_code": status})())
-            u = by_ep.get(ep) or PushSubscription.objects.get(endpoint=ep).user.email
-            by_ep[ep] = u
-            self.sent.append((u, json.loads(data)))
+                self.raw.append((ep, json.loads(data)))
 
         monkeypatch.setattr(pywebpush, "webpush", webpush)
+
+    @property
+    def sent(self):
+        for ep, _ in self.raw:
+            if ep not in self._by_ep:
+                self._by_ep[ep] = PushSubscription.objects.get(endpoint=ep).user.email
+        return [(self._by_ep[ep], p) for ep, p in self.raw]
 
     def to(self, user):
         return [p for e, p in self.sent if e == user.email]
@@ -282,7 +295,7 @@ def test_temporary_failure_is_retried_then_stops(team, monkeypatch, django_captu
 def test_retry_succeeds_and_never_repeats_a_device_that_accepted(team, monkeypatch, django_capture_on_commit_callbacks):
     second = PushSubscription.objects.create(user=team.w.s1, endpoint="https://fcm.googleapis.com/fcm/send/second", p256dh="p", auth="a",
                                              device="Android")
-    ph = Phones(monkeypatch, fail=[0, 503])                                       # phone 1 accepts, phone 2 is busy
+    ph = Phones(monkeypatch, fail={second.endpoint: 503})                         # phone 1 accepts, phone 2 is busy
     with django_capture_on_commit_callbacks(execute=True):
         n = notify(team.w.s1, "assignment_new", "x", dedupe="r2")
     n.refresh_from_db()

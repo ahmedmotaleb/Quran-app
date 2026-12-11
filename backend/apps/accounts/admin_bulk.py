@@ -264,7 +264,24 @@ def _notify(u: User, actor, reason: str, *, title: str, body: str, batch: str):
     if u.status in (AccountStatus.SUSPENDED, AccountStatus.ARCHIVED):
         raise Refuse("inactive", "الحساب موقوف أو مؤرشف.")
     # Kind `admin_message`: the phone's lock screen shows only the generic text, never this message.
-    after_commit(u, "admin_message", title, body, link="/inbox", dedupe=f"admin_message:{batch}:{u.pk}", data={"batch": batch})
+    after_commit(u, "admin_message", title, body, link="/inbox", dedupe=f"admin_message:{batch}:{u.pk}", data={"batch": batch},
+                 defer_push=True)
+
+
+def _notify_finish(params: dict, done: list) -> None:
+    """The pushes of one bulk message, sent together off the request path when Cloud Tasks is configured (H2).
+    Runs after commit, after the notices themselves are created."""
+    from django.db import transaction
+
+    def go():
+        from apps.notifications.dispatch import dispatch
+        from apps.notifications.models import Notification
+
+        dispatch(list(Notification.objects.filter(recipient_id__in=done, kind="admin_message", data__batch=params["batch"],
+                                                  push_status="pending", push_at__isnull=True)
+                      .order_by("pk").values_list("pk", flat=True)))
+
+    transaction.on_commit(go)
 
 
 # ---- Resend the password-setup email ------------------------------------------------------------
@@ -334,7 +351,7 @@ register(Resource(
         "unapprove": Action(_approve(False), reason_required=True),
         "assign_teacher": Action(_assign_teacher, params=_teacher_params, audit_keys=("teacher", "replace")),
         "enroll": Action(_enroll, params=_course_params, audit_keys=("course",)),
-        "notify": Action(_notify, params=_message_params, audit_keys=("title", "batch")),
+        "notify": Action(_notify, params=_message_params, audit_keys=("title", "batch"), finish=_notify_finish),
         "move_to_circle": Action(_move_to_circle, params=_circle_params, audit_keys=("circle",)),
         "resend_setup": Action(_resend_setup, params=_resend_params),
     },

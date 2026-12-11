@@ -90,7 +90,7 @@ def _lock_teacher(teacher_id: int) -> None:
 
 
 def book_slot(*, student, token: str, idempotency_key: str, assignment=None, note: str = "", now: datetime | None = None,
-              makeup_credit_id: int | None = None) -> tuple[Booking, bool]:
+              makeup_credit_id: int | None = None, google_refreshed: bool = False) -> tuple[Booking, bool]:
     """Book a computed start time (availability.py) by its token. Under the student's and the teacher's locks: the
     same request twice returns the first booking; the time is checked again on the server (windows, blocked time,
     sessions ± gap, Google Calendar live, booking window); unheld rows of the old fixed-slot model in the way are
@@ -111,13 +111,15 @@ def book_slot(*, student, token: str, idempotency_key: str, assignment=None, not
     if teacher is None:
         raise av.UNAVAILABLE
     now = now or timezone.now()
+    if not google_refreshed:
+        av.refresh_google(teacher, start, now=now)   # Google is read here, before any lock (M8)
     with transaction.atomic():
         _lock_student(student.pk)
         existing = Booking.objects.filter(student=student, idempotency_key=idempotency_key).first()
         if existing:
             return existing, False
         _lock_teacher(teacher.pk)
-        slot = av.check(teacher, start, minutes, now=now, google_live=True)
+        slot = av.check(teacher, start, minutes, now=now, google_live="cache")
         for o in av.free_placeholders(teacher, slot.start, slot.end):
             SessionOccurrence.objects.filter(pk=o.pk).update(status=SessionOccurrence.Status.CANCELLED)
         try:
@@ -137,7 +139,8 @@ def book_any(*, student, target, **kw) -> tuple[Booking, bool]:
     return book_slot(student=student, token=str(target), **kw)
 
 
-def cancel(*, booking_id: int, by, reason: str = "", now: datetime | None = None) -> Booking:
+def cancel(*, booking_id: int, by, reason: str = "", now: datetime | None = None, rescheduling: bool = False) -> Booking:
+    """`rescheduling` is set only by reschedule(): never derived from request data."""
     now = now or timezone.now()
     cfg = AppSettings.load()
     with transaction.atomic():
@@ -148,7 +151,7 @@ def cancel(*, booking_id: int, by, reason: str = "", now: datetime | None = None
 
         if not (is_owner or is_teacher or acts_as_admin(by)):
             raise ApiError("not_found", "العنصر المطلوب غير موجود.", 404)
-        if is_owner and by.role == Role.STUDENT and reason != "rescheduled":
+        if is_owner and by.role == Role.STUDENT and not rescheduling:
             # Owner decision (23 Oct 2026): students never cancel; they send «طلب اعتذار» (apps/scheduling/excuses.py).
             raise ApiError("excuse_instead", "لا يمكن إلغاء الجلسة. إن لم تستطع الحضور فأرسل «طلب اعتذار».", 403)
         if b.status != Booking.Status.CONFIRMED:
@@ -159,7 +162,7 @@ def cancel(*, booking_id: int, by, reason: str = "", now: datetime | None = None
             raise ApiError("cancel_window", f"يمكن الإلغاء حتى {cfg.cancel_hours} ساعة قبل الموعد. تواصل مع معلمك.", 409)
         b.status, b.cancelled_at, b.cancelled_by, b.cancel_reason = Booking.Status.CANCELLED, now, by, reason[:200]
         b.save(update_fields=["status", "cancelled_at", "cancelled_by", "cancel_reason", "updated_at"])
-        if not is_owner and reason != "rescheduled":
+        if not is_owner and not rescheduling:
             transaction.on_commit(lambda: _notify_cancelled(b.pk))
             from apps.core.activity import session_cancelled
 
@@ -176,15 +179,27 @@ def cancel(*, booking_id: int, by, reason: str = "", now: datetime | None = None
 
 
 def reschedule(*, booking_id: int, new_occurrence_id, by, idempotency_key: str) -> Booking:
-    """Atomic: reserve the new slot and release the old one, or change nothing."""
+    """Atomic: reserve the new slot and release the old one, or change nothing. A computed start time's Google busy
+    time is read first, before the old booking is locked (M8)."""
+    from apps.accounts.models import User
+
+    from . import availability as av
+
+    parsed = None if isinstance(new_occurrence_id, int) else av.parse_token(str(new_occurrence_id))
+    if parsed is not None:
+        t = User.objects.filter(pk=parsed[0], role=Role.TEACHER, status=AccountStatus.ACTIVE).first()
+        if t is not None:
+            av.refresh_google(t, parsed[1])
     with transaction.atomic():
         old = Booking.objects.select_for_update().get(pk=booking_id)
         if old.student_id != by.pk:
             raise ApiError("not_found", "العنصر المطلوب غير موجود.", 404)
         if old.status != Booking.Status.CONFIRMED:
             raise ApiError("not_active", "هذا الحجز غير نشط.", 409)
-        cancel(booking_id=old.pk, by=by, reason="rescheduled")
-        new, _ = book_any(student=by, target=new_occurrence_id, idempotency_key=idempotency_key, assignment=old.assignment, note=old.note)
+        cancel(booking_id=old.pk, by=by, reason="rescheduled", rescheduling=True)
+        kw = {"idempotency_key": idempotency_key, "assignment": old.assignment, "note": old.note}
+        new, _ = (book_slot(student=by, token=str(new_occurrence_id), google_refreshed=True, **kw) if parsed is not None
+                  else book_any(student=by, target=new_occurrence_id, **kw))
         if new.rescheduled_from_id is None:
             new.rescheduled_from = old
             new.save(update_fields=["rescheduled_from"])

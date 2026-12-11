@@ -268,7 +268,7 @@ def test_source_label_names_the_surah_and_never_leaves_it_blank(world, quran):
 def test_sunnah_file_is_sourced_graded_and_clean():
     import re
 
-    data = json.loads(seed.SUNNAH_FILE.read_text())
+    data = json.loads(seed.SUNNAH_FILE.read_text(encoding="utf-8"))
     assert "verbatim" in data["source"] and len(data["entries"]) >= 30
     seen = set()
     for e in data["entries"]:
@@ -287,10 +287,10 @@ def test_load_library_adds_pending_then_approves_only_its_own_entries(world, qur
     from django.core.management import call_command
 
     mine = hadith(text="نص أضافه مشرف", status="pending", origin="admin")
-    rejected_text = json.loads(seed.SUNNAH_FILE.read_text())["entries"][0]
+    rejected_text = json.loads(seed.SUNNAH_FILE.read_text(encoding="utf-8"))["entries"][0]
     call_command("load_adhkar_library")
     n = Dhikr.objects.filter(origin__in=["quran_reference", "sunnah_dataset"]).count()
-    assert n == sum(len(v) for v in seed.QURAN_REFERENCES.values()) + len(json.loads(seed.SUNNAH_FILE.read_text())["entries"])
+    assert n == sum(len(v) for v in seed.QURAN_REFERENCES.values()) + len(json.loads(seed.SUNNAH_FILE.read_text(encoding="utf-8"))["entries"])
     assert not Dhikr.objects.filter(origin="sunnah_dataset").exclude(status="pending").exists()     # pending until approved
     Dhikr.objects.filter(origin="sunnah_dataset", text=rejected_text["text"]).update(status="rejected", review_note="x")
     call_command("load_adhkar_library", "--approve")

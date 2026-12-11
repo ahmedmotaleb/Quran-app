@@ -57,6 +57,15 @@ def kinds(u):
     return list(Notification.objects.filter(recipient=u).values_list("kind", flat=True))
 
 
+def test_student_cannot_cancel_by_claiming_a_reschedule(world):
+    """M1: the reschedule exemption is internal to reschedule(); a client-sent reason never grants it."""
+    b = future_booking(world)
+    r = client_for(world.s1).post(f"/api/v1/bookings/{b.pk}/cancel", {"reason": "rescheduled"}, format="json")
+    assert r.status_code == 403 and r.json()["code"] == "excuse_instead"
+    b.refresh_from_db()
+    assert b.status == "confirmed"
+
+
 # 1–3 ------------------------------------------------------------------------------------------
 def test_student_cannot_cancel_and_sends_an_excuse_instead(world, django_capture_on_commit_callbacks):
     b = future_booking(world)

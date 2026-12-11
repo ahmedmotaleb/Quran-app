@@ -261,29 +261,41 @@ def trends(now: datetime | None = None, weeks: int = 12, months: int = 6) -> dic
 
 # ---- per person ----------------------------------------------------------------------------------------------------
 def _person_sessions(user, start: datetime, end: datetime, now: datetime) -> dict:
+    return _people_sessions([user], start, end, now)[user.pk]
+
+
+def _people_sessions(users, start: datetime, end: datetime, now: datetime) -> dict:
+    """Session counters per user id for sessions starting in [start, end): teachers by their sessions' results,
+    everyone else by their own confirmed bookings. Two queries (plus one prefetch) for any number of users (M9)."""
     from apps.scheduling.models import Booking
     from apps.scheduling.week_report import result_of
 
-    out = Counter()
-    if user.role == "teacher":
-        for o in _sessions(start, end, teacher_id=user.pk):
+    users = list(users)
+    out = {u.pk: Counter() for u in users}
+    teachers = [u.pk for u in users if u.role == "teacher"]
+    others = [u.pk for u in users if u.role != "teacher"]
+    if teachers:
+        for o in _sessions(start, end).filter(teacher_id__in=teachers):
             r = result_of(o, [b for b in o.bookings.all() if b.status == "confirmed"], now)
+            c = out[o.teacher_id]
             if r != "cancelled":
-                out["sessions"] += 1
-            out[{"held": "completed", "absent": "missed", "unmarked": "unconfirmed"}.get(r, r)] += 1
-    else:
-        for b in Booking.objects.filter(student=user, status="confirmed", occurrence__starts_at__gte=start, occurrence__starts_at__lt=end).exclude(
-                occurrence__status="cancelled").select_related("occurrence"):
-            out["sessions"] += 1
+                c["sessions"] += 1
+            c[{"held": "completed", "absent": "missed", "unmarked": "unconfirmed"}.get(r, r)] += 1
+    if others:
+        for b in Booking.objects.filter(student_id__in=others, status="confirmed", occurrence__starts_at__gte=start,
+                                        occurrence__starts_at__lt=end).exclude(occurrence__status="cancelled").select_related("occurrence"):
+            c = out[b.student_id]
+            c["sessions"] += 1
             if b.occurrence.ends_at > now:
-                out["upcoming"] += 1
+                c["upcoming"] += 1
             elif b.attendance in ("present", "late"):
-                out["completed"] += 1
+                c["completed"] += 1
             elif b.attendance in ("absent", "excused"):
-                out["missed"] += 1
+                c["missed"] += 1
             else:
-                out["unconfirmed"] += 1
-    return {k: out[k] for k in ("sessions", "completed", "missed", "unconfirmed", "upcoming", "cancelled")}
+                c["unconfirmed"] += 1
+    keys = ("sessions", "completed", "missed", "unconfirmed", "upcoming", "cancelled")
+    return {pk: {k: c[k] for k in keys} for pk, c in out.items()}
 
 
 def _event_label(e: ActivityEvent) -> str:
@@ -356,8 +368,15 @@ def people_rows(request, a: date, b: date):
     return qs
 
 
-def person_row(u, a: date, b: date, now) -> dict:
-    s = _person_sessions(u, day_start(a), day_start(b + timedelta(days=1)), now)
+def person_rows(users, a: date, b: date, now) -> list[dict]:
+    """person_row for many users with their session counters computed together (M9)."""
+    users = list(users)
+    counts = _people_sessions(users, day_start(a), day_start(b + timedelta(days=1)), now)
+    return [person_row(u, a, b, now, sessions=counts[u.pk]) for u in users]
+
+
+def person_row(u, a: date, b: date, now, *, sessions: dict | None = None) -> dict:
+    s = sessions if sessions is not None else _person_sessions(u, day_start(a), day_start(b + timedelta(days=1)), now)
     last = max([x for x in (u.last_active_at, getattr(u, "last_ev", None)) if x], default=None)
     return {"id": u.pk, "name": u.display_name, "role": u.role, "status": u.status, "last_login": u.last_login.isoformat() if u.last_login else None,
             "last_active": last.isoformat() if last else None, "active_days": u.days, **s}
@@ -389,23 +408,25 @@ class AdminActivityUsers(APIView):
         if request.query_params.get("export") == "csv":
             require(request.user, "exports.create")
             from apps.core.audit import audit
+            from apps.core.csvsafe import safe_row
 
             buf = io.StringIO()
             w = csv.writer(buf)
             w.writerow(["الاسم", "الدور", "آخر دخول", "آخر نشاط", "أيام النشاط", "الجلسات", "المنعقدة", "الغياب", "بلا تأكيد"])
             n = 0
-            for u in qs[:5000]:
-                r = person_row(u, a, b, now)
-                w.writerow([r["name"], _role_ar(r["role"]), r["last_login"] or "", r["last_active"] or "", r["active_days"], r["sessions"],
-                            r["completed"], r["missed"], r["unconfirmed"]])
-                n += 1
+            users = list(qs[:5000])
+            for k in range(0, len(users), 500):   # counters computed per 500 users, not per user (M9)
+                for r in person_rows(users[k:k + 500], a, b, now):
+                    w.writerow(safe_row([r["name"], _role_ar(r["role"]), r["last_login"] or "", r["last_active"] or "", r["active_days"],
+                                         r["sessions"], r["completed"], r["missed"], r["unconfirmed"]]))
+                    n += 1
             audit("admin.activity_exported", actor=request.user, request=request, rows=n, period=f"{a}..{b}")
             resp = HttpResponse("﻿" + buf.getvalue(), content_type="text/csv; charset=utf-8")
             resp["Content-Disposition"] = f'attachment; filename="halqa-activity-{a}-{b}.csv"'
             return resp
         pg = StandardPagination()
         page = pg.paginate_queryset(qs, request, view=self)
-        return pg.get_paginated_response([person_row(u, a, b, now) for u in page])
+        return pg.get_paginated_response(person_rows(page, a, b, now))
 
 
 class AdminUserActivity(APIView):

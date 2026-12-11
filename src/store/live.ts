@@ -21,6 +21,7 @@ import * as media from '@/services/media';
 import * as pending from '@/services/pendingRec';
 import { back, go, openSheet, rememberedChild, reset, setState, toast, up, useApp, type AssignForm, type Mark, type ReviewDraft, type ReviewItem } from './store';
 import { discardVoiceNote, stopVoiceNote, voiceNote, voiceNoteRecording } from '@/services/voiceNote';
+import { shouldPoll } from '@/lib/poll';
 
 // Lazy: store.ts and this module import each other.
 const get = () => useApp.getState();
@@ -50,7 +51,12 @@ const beat = () => {
   lastBeat = Date.now();
   E.activityBeat().catch(() => { lastBeat = 0; });
 };
-const pollInbox = () => { if (get().me && get().me?.role !== 'admin') void import('@/screens/common/Inbox').then((m) => m.refreshUnread()); };
+// Paused while the app is hidden (M7): no requests from a background tab or installed app; on return the
+// visibilitychange handler below polls at once.
+const pollInbox = () => {
+  if (!shouldPoll(get().me?.role, typeof document === 'undefined' ? undefined : document.visibilityState)) return;
+  void import('@/screens/common/Inbox').then((m) => m.refreshUnread());
+};
 if (typeof document !== 'undefined') {
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && get().me) { void syncZone(); pollInbox(); beat(); } });
   setInterval(pollInbox, 60000); // unread count + assignment changes, on every screen

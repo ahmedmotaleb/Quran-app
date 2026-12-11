@@ -86,8 +86,10 @@ class BookingScopeMixin:
     def get_serializer_context(self):
         ctx = super().get_serializer_context()
         cfg, now = AppSettings.load(), timezone.now()
+        # Only the caller's own bookings can be joined (BookingSerializer.get_can_join), so only those are read (L5);
+        # this used to load every joinable booking in the system on each booking request.
         ctx["joinable"] = set(Booking.objects.filter(
-            status="confirmed", occurrence__starts_at__lte=now + timedelta(minutes=cfg.join_minutes), occurrence__ends_at__gte=now,
+            student_id=getattr(self.request.user, "pk", None), status="confirmed", occurrence__starts_at__lte=now + timedelta(minutes=cfg.join_minutes), occurrence__ends_at__gte=now,
         ).exclude(occurrence__status=SessionOccurrence.Status.CANCELLED).values_list("pk", flat=True))
         return ctx
 

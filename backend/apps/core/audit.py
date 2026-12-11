@@ -3,7 +3,19 @@ from .models import AuditEvent
 
 
 def client_ip(request) -> str | None:
-    return request.META.get("REMOTE_ADDR") if request is not None else None
+    """The caller's address by the same rule the rate limits use (REST_FRAMEWORK["NUM_PROXIES"]); None if unusable."""
+    import ipaddress
+
+    from rest_framework.throttling import BaseThrottle
+
+    if request is None:
+        return None
+    for value in (BaseThrottle().get_ident(request), request.META.get("REMOTE_ADDR")):
+        try:
+            return str(ipaddress.ip_address((value or "").strip()))
+        except ValueError:
+            continue
+    return None
 
 
 def audit(action: str, *, actor=None, target=None, request=None, **data) -> AuditEvent:

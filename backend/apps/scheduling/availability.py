@@ -156,10 +156,12 @@ def busy(teacher, frm: datetime, to: datetime) -> list[SessionOccurrence]:
     return [o for o in _sessions(teacher, frm, to).select_related("google_event") if not is_placeholder(o)]
 
 
-def google_busy(teacher, frm: datetime, to: datetime, *, live: bool = False) -> list[tuple[datetime, datetime]]:
+def google_busy(teacher, frm: datetime, to: datetime, *, live: bool | str = False) -> list[tuple[datetime, datetime]]:
     """Busy time in the teacher's connected Google Calendar (primary). HALQA's own events are skipped (their sessions
     are already counted), as are free/transparent and all-day events. Never removes HALQA availability: it only hides
-    the conflicting start times. A Google error keeps the last known answer (or none), and is logged."""
+    the conflicting start times. A Google error keeps the last known answer (or none), and is logged.
+    `live`: True = ask Google now; False = the 2-minute cache, else Google; "cache" = never Google (used under the
+    booking locks, after refresh_google() ran before them): the cache, else the last known answer, else none."""
     from apps.integrations.models import GoogleCalendarConnection
 
     conn = GoogleCalendarConnection.objects.filter(teacher=teacher, status=GoogleCalendarConnection.Status.ACTIVE).first()
@@ -167,10 +169,13 @@ def google_busy(teacher, frm: datetime, to: datetime, *, live: bool = False) -> 
         return []
     day0, day1 = frm.astimezone(UTC).date(), to.astimezone(UTC).date() + timedelta(days=1)
     key = f"gbusy:{teacher.pk}:{day0}:{day1}"
-    if not live:
+    if live is not True:
         hit = cache.get(key)
         if hit is not None:
             return [(datetime.fromisoformat(a), datetime.fromisoformat(b)) for a, b in hit]
+    if live == "cache":
+        hit = cache.get(key + ":last")
+        return [(datetime.fromisoformat(a), datetime.fromisoformat(b)) for a, b in hit] if hit else []
     try:
         spans = _google_events(conn, datetime.combine(day0, time(0), tzinfo=UTC), datetime.combine(day1, time(0), tzinfo=UTC))
     except Exception as e:  # noqa: BLE001 — Google is optional: never break booking because it is unreachable
@@ -229,13 +234,26 @@ def parse_token(raw) -> tuple[int, datetime, int] | None:
     return tid, datetime.fromtimestamp(epoch, UTC), minutes
 
 
-def compute(teacher, frm: datetime, to: datetime, *, now: datetime | None = None, cfg=None, google_live: bool = False,
+def _bounds(frm: datetime, to: datetime, now: datetime, cfg) -> tuple[datetime, datetime]:
+    """The part of [frm, to] inside the booking lead time and horizon (empty when hi < lo)."""
+    return max(frm, now + timedelta(minutes=cfg.booking_lead_minutes)), min(to, now + timedelta(days=cfg.booking_horizon_days))
+
+
+def refresh_google(teacher, start: datetime, *, now: datetime | None = None) -> None:
+    """Before any booking lock or transaction (M8): read the teacher's Google busy time around `start` into the
+    2-minute cache, so check(..., google_live="cache") under the locks never waits on Google. Never raises."""
+    cfg = AppSettings.load()
+    lo, hi = _bounds(start, start, now or datetime.now(UTC), cfg)
+    if hi >= lo:
+        google_busy(teacher, lo - timedelta(days=1), hi + timedelta(days=1), live=True)   # same span and key as compute()
+
+
+def compute(teacher, frm: datetime, to: datetime, *, now: datetime | None = None, cfg=None, google_live: bool | str = False,
             minutes: int | None = None) -> list[Slot]:
     """Bookable individual start times with frm <= start <= to."""
     cfg = cfg or AppSettings.load()
     now = now or datetime.now(UTC)
-    lo = max(frm, now + timedelta(minutes=cfg.booking_lead_minutes))
-    hi = min(to, now + timedelta(days=cfg.booking_horizon_days))
+    lo, hi = _bounds(frm, to, now, cfg)
     if hi < lo:
         return []
     tz0 = ZoneInfo(academy_tz(cfg))
@@ -278,7 +296,7 @@ def compute(teacher, frm: datetime, to: datetime, *, now: datetime | None = None
     return out
 
 
-def check(teacher, start: datetime, minutes: int, *, now: datetime | None = None, cfg=None, google_live: bool = True) -> Slot:
+def check(teacher, start: datetime, minutes: int, *, now: datetime | None = None, cfg=None, google_live: bool | str = True) -> Slot:
     """The server's own check before a booking: is this exact start (and length) still offered?"""
     found = [x for x in compute(teacher, start, start, now=now, cfg=cfg, google_live=google_live, minutes=minutes) if x.start == start]
     if not found:
