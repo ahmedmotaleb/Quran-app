@@ -1,5 +1,40 @@
 # Sign-in: email and password, Google, Apple, Microsoft (27 Nov 2026)
 
+## Staying signed in (12 Dec 2026)
+- **Learners' app (web, installed app, Android):** an HttpOnly session cookie, kept in the database. It ends after
+  **30 days without use**; each use pushes the end forward (written at most once a day). Whatever the use, it ends
+  **90 days after the sign-in**. Code: `backend/apps/accounts/sessions.py`.
+- **Admin portal:** its own session, **7 days without use**, the same 90-day limit; the trusted-device rule for the
+  two-step code is unchanged (30 days).
+- A session still ends at once on «تسجيل الخروج», a password change or reset (all other devices), «تسجيل الخروج من
+  الأجهزة الأخرى», suspension or archiving. Deployments and restarts do not sign anyone out (the secret key is kept in
+  Secret Manager and is never replaced by a deploy; `deploy/gcp-staging.sh` keeps an existing staging key).
+- **Startup:** the app waits for the server's answer (a server waking from zero instances can take seconds). Only
+  "no session" (401/403) shows the sign-in screen; offline, the app retries in the background and opens as soon as the
+  server answers, unless the person has started typing a sign-in.
+- **A session that ends while the app is open:** the first 401 moves the app to the sign-in screen once, with a notice.
+- Expired sessions are deleted by the hourly maintenance job (`run_scheduled` → `clearsessions`).
+
+## When a sign-in fails
+The answer stays «البريد أو رقم الهاتف أو كلمة المرور غير صحيحة.» (it never tells whether an address exists), with a
+`hint` shown under it: use the Google/Apple/Microsoft button, or «نسيت كلمة المرور» for an account an admin created.
+Each failure is logged as `login_failed` with a `reason` (no address, password or token):
+
+| reason | meaning | what to do |
+| --- | --- | --- |
+| `unknown_account` / `unknown_identifier` | no account with that address / an unverified phone number | check the address |
+| `bad_password` | wrong password | «نسيت كلمة المرور» |
+| `no_password` | the account never set a password (created by an admin, imported, or Google/Apple/Microsoft only) | resend the setup link, or sign in with the provider |
+| `deleted` | permanently deleted account | — |
+| `locked` | too many failures (see below) | wait 15 minutes, or reset the password (clears the lock) |
+
+Answered separately: `account_closed` (the right password for a closed account), `account_suspended`,
+`account_pending`, `account_locked`, and `throttled`. Refusals after a correct password are logged as `login_refused`.
+
+**Limits:** failed attempts only, 30 a minute per network address (a class signing in together is never refused); the
+account locks for 15 minutes after 10 failures from one address, or 50 from all addresses together. Emails are matched
+ignoring capitals, surrounding spaces and invisible direction marks; passwords are never trimmed.
+
 Email and password sign-in is unchanged. **«المتابعة باستخدام Google / Apple / Microsoft»** is added on top of it.
 
 **A provider's button appears only after its credentials are set on the server.** Until then nothing about it shows,
