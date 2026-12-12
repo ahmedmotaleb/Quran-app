@@ -8,6 +8,7 @@ class AccountsConfig(AppConfig):
     def ready(self):
         from django.db.models.signals import post_save
 
+        from . import sessions  # noqa: F401  (connects the sign-in time recorder for sliding sessions)
         from .models import TeacherAssignment
 
         def assigned(sender, instance, created, **kw):

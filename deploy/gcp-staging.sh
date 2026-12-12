@@ -61,7 +61,13 @@ if [ -n "$PROD_DB" ] && [ "$(printf '%s' "$DBURL" | host_db)" = "$PROD_DB" ]; th
   echo "✋ That is the production database ($PROD_DB). Staging must use its own empty database."; exit 1
 fi
 printf '%s' "$DBURL" | put_secret "$SERVICE-database-url"
-python3 -c 'import secrets;print(secrets.token_urlsafe(64),end="")' | put_secret "$SERVICE-secret-key"
+# The secret key is created once and then kept: replacing it on a re-run would sign everyone out of staging (audit C10).
+if gcloud secrets describe "$SERVICE-secret-key" --project "$PROJECT" >/dev/null 2>&1; then
+  echo "  $SERVICE-secret-key exists: kept (to replace it on purpose: gcloud secrets versions add $SERVICE-secret-key --data-file=-)"
+  gcloud secrets add-iam-policy-binding "$SERVICE-secret-key" --project "$PROJECT" --member "serviceAccount:$RUN_SA"     --role roles/secretmanager.secretAccessor >/dev/null
+else
+  python3 -c 'import secrets;print(secrets.token_urlsafe(64),end="")' | put_secret "$SERVICE-secret-key"
+fi
 
 STORAGE_ENV=""
 read -rp "Connect a separate R2 bucket for staging recordings now? [y/N]: " R2

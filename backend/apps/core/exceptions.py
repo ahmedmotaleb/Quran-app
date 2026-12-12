@@ -15,6 +15,7 @@ MESSAGES = {
     "not_authenticated": "يجب تسجيل الدخول أولًا.",
     "authentication_failed": "تعذّر التحقق من بيانات الدخول.",
     "permission_denied": "ليست لديك صلاحية لهذا الإجراء.",
+    "csrf_failed": "انتهت صلاحية الصفحة. أعد المحاولة.",
     "not_found": "العنصر المطلوب غير موجود.",
     "method_not_allowed": "هذا الإجراء غير مدعوم.",
     "throttled": "محاولات كثيرة. حاول مرة أخرى بعد قليل.",
@@ -30,11 +31,12 @@ class ApiError(exceptions.APIException):
 
     status_code = status.HTTP_400_BAD_REQUEST
 
-    def __init__(self, code: str, message: str, http_status: int = 400, fields: dict | None = None):
+    def __init__(self, code: str, message: str, http_status: int = 400, fields: dict | None = None, extra: dict | None = None):
         super().__init__(detail=message, code=code)
         self.status_code = http_status
         self.code = code
         self.fields = fields
+        self.extra = extra  # more top-level keys for the body (e.g. a sign-in `hint`); never overrides code/message
 
 
 def api_exception_handler(exc, context):
@@ -53,10 +55,14 @@ def api_exception_handler(exc, context):
         body = {"code": exc.code, "message": str(exc.detail)}
         if exc.fields:
             body["fields"] = exc.fields
+        for k, v in (exc.extra or {}).items():
+            body.setdefault(k, v)
     elif isinstance(exc, exceptions.ValidationError):
         body = {"code": "invalid", "message": MESSAGES["invalid"], "fields": exc.detail}
     else:
         code = getattr(exc, "default_code", "error")
+        if isinstance(exc, exceptions.PermissionDenied) and str(getattr(exc, "detail", "")).startswith("CSRF Failed"):
+            code = "csrf_failed"
         body = {"code": code, "message": MESSAGES.get(code, str(getattr(exc, "detail", "")))}
         if isinstance(exc, exceptions.Throttled) and exc.wait:
             body["retry_after"] = int(exc.wait)

@@ -6,6 +6,8 @@
  * - Errors carry the server's stable `code`, Arabic `message`, per-field errors and request id.
  */
 
+import { isAuthPath, type SignedOutGate } from '@/lib/authSession';
+
 const RAW_BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim();
 /** True when a backend is configured; false means demo mode. */
 export const LIVE = !!RAW_BASE;
@@ -21,6 +23,8 @@ export class ApiError extends Error {
     message: string,
     public fields: Record<string, string[]> = {},
     public requestId = '',
+    /** Extra guidance the server sends with some errors (the sign-in `hint`). */
+    public hint = '',
   ) {
     super(message);
   }
@@ -53,6 +57,10 @@ const OFFLINE = () => new ApiError(0, 'network', 'تعذّر الاتصال با
 const TIMEOUT = () => new ApiError(0, 'timeout', 'استغرق الطلب وقتًا أطول من المتوقع. حاول مرة أخرى.');
 
 let csrf: string | null = null;
+
+/** The page's sign-out handler (learners' app or admin portal): a 401 from any API call while signed in runs it once. */
+let signedOut: SignedOutGate | null = null;
+export function setSignedOutGate(g: SignedOutGate) { signedOut = g; }
 
 async function ensureCsrf() {
   if (csrf) return;
@@ -92,6 +100,7 @@ async function raw(method: string, path: string, body?: unknown, headers: Record
   const text = await res.text().catch(() => '');
   try { data = text ? JSON.parse(text) : {}; } catch { data = null; /* non-JSON (e.g. proxy error page) */ }
   const requestId = String(data?.request_id ?? res.headers.get('X-Request-ID') ?? '');
+  if (res.status === 401 && !isAuthPath(path)) signedOut?.hit();
   if (!res.ok) {
     if (!data || data.code === undefined) {
       const d: ApiDiag = { at: new Date().toISOString(), status: res.status, contentType: res.headers.get('Content-Type') ?? '',
@@ -101,7 +110,7 @@ async function raw(method: string, path: string, body?: unknown, headers: Record
       throw new ApiError(res.status, `http_${res.status}`, nonJsonMessage(res.status, requestId, form), {}, requestId);
     }
     throw new ApiError(res.status, String(data.code), String(data.message ?? nonJsonMessage(res.status, requestId, form)),
-      (data.fields as Record<string, string[]>) ?? {}, requestId);
+      (data.fields as Record<string, string[]>) ?? {}, requestId, typeof data.hint === 'string' ? data.hint : '');
   }
   return data ?? {};
 }
@@ -120,8 +129,9 @@ export async function api<T>(method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE'
       return (await raw(method, `/api/v1/${path.replace(/^\//, '')}`, body, headers, opts.timeoutMs)) as T;
     } catch (e) {
       const err = e as ApiError;
-      // A CSRF failure after the session rotated (login/logout): refresh the token once.
-      if (err.status === 403 && err.code === 'permission_denied' && attempt === 0 && method !== 'GET') {
+      // A CSRF failure after the session rotated (login/logout): refresh the token once. Only for that: a real
+      // refusal (`permission_denied`) is not sent twice.
+      if (err.status === 403 && err.code === 'csrf_failed' && attempt === 0 && method !== 'GET') {
         csrf = null; await ensureCsrf(); continue;
       }
       const transient = err.status === 0 || err.status >= 500;

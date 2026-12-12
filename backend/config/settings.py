@@ -112,6 +112,7 @@ MIDDLEWARE = [
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "apps.accounts.sessions.SlidingSessionMiddleware",  # after SessionMiddleware: renews before the session is saved
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
@@ -144,6 +145,11 @@ PASSWORD_HASHERS = [
 if APP_ENV == "test":
     # Fast hashing for the test suite only.
     PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]
+# Email sign-in tolerant of case, surrounding spaces and invisible characters (apps.accounts.backends). Django's
+# ModelBackend stays listed: sessions created before this backend existed name it, and must keep working.
+AUTHENTICATION_BACKENDS = ["apps.accounts.backends.EmailBackend", "django.contrib.auth.backends.ModelBackend"]
+# Password-setup and recovery links (one use): 7 days, so a setup email opened late still works (Django default: 3).
+PASSWORD_RESET_TIMEOUT = int(env("PASSWORD_RESET_TIMEOUT", str(7 * 24 * 3600)) or 0)
 AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
     {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator", "OPTIONS": {"min_length": 10}},
@@ -172,7 +178,13 @@ def _whitenoise_headers(headers, path, url):
 WHITENOISE_ADD_HEADERS_FUNCTION = _whitenoise_headers
 
 # ---- Sessions, CSRF, CORS ------------------------------------------------------------
-SESSION_COOKIE_AGE = int(env("SESSION_COOKIE_AGE", str(14 * 24 * 3600)) or 0)
+# Sign-in persistence (owner decision, 12 Dec 2026): a learner stays signed in while they keep using HALQA. The session
+# ends after SESSION_COOKIE_AGE without use (sliding: apps.accounts.sessions renews it at most once a day) and in any case
+# SESSION_ABSOLUTE_MAX_AGE after the sign-in. The admin portal's own session slides over ADMIN_SESSION_AGE.
+SESSION_COOKIE_AGE = int(env("SESSION_COOKIE_AGE", str(30 * 24 * 3600)) or 0)
+SESSION_ABSOLUTE_MAX_AGE = int(env("SESSION_ABSOLUTE_MAX_AGE", str(90 * 24 * 3600)) or 0)
+ADMIN_SESSION_AGE = int(env("ADMIN_SESSION_AGE", str(7 * 24 * 3600)) or 0)
+SESSION_RENEW_INTERVAL = int(env("SESSION_RENEW_INTERVAL", str(24 * 3600)) or 0)  # at most one session write a day
 SESSION_COOKIE_HTTPONLY = True
 SESSION_COOKIE_SAMESITE = "Lax"
 CSRF_COOKIE_SAMESITE = "Lax"
@@ -212,6 +224,10 @@ REST_FRAMEWORK = {
     "DEFAULT_THROTTLE_CLASSES": ["rest_framework.throttling.ScopedRateThrottle"],
     "DEFAULT_THROTTLE_RATES": {
         "auth": env("THROTTLE_AUTH", "10/min"),
+        # Email/phone sign-in: a flood guard on every request, and a separate limit on FAILED attempts only, so a class
+        # signing in together from one school or home network is never refused (C1).
+        "login": env("THROTTLE_LOGIN", "60/min"),
+        "login_failures": env("THROTTLE_LOGIN_FAILURES", "30/min"),
         "recovery": env("THROTTLE_RECOVERY", "5/hour"),
         "phone": env("THROTTLE_PHONE", "20/hour"),  # phone verification requests (per user or IP), on top of phones.py limits
         "booking": env("THROTTLE_BOOKING", "30/min"),
@@ -269,7 +285,10 @@ VAPID_SUBJECT = env("VAPID_SUBJECT", "") or (APP_URL or "mailto:admin@example.in
 
 # Admin accounts must have two-step verification before using admin APIs (default on in staging/production).
 ADMIN_REQUIRE_MFA = env_bool("ADMIN_REQUIRE_MFA", IS_DEPLOYED)
-LOGIN_LOCKOUT_FAILURES = int(env("LOGIN_LOCKOUT_FAILURES", "10") or 10)  # per account, any IP, within the window
+# Per account AND network address: a stranger's guesses never lock the person out of their own network (C2).
+LOGIN_LOCKOUT_FAILURES = int(env("LOGIN_LOCKOUT_FAILURES", "10") or 10)
+# Per account, from any address: stops a guessing attack spread over many addresses.
+LOGIN_LOCKOUT_GLOBAL_FAILURES = int(env("LOGIN_LOCKOUT_GLOBAL_FAILURES", "50") or 50)
 LOGIN_LOCKOUT_MINUTES = int(env("LOGIN_LOCKOUT_MINUTES", "15") or 15)
 
 # SMTP when EMAIL_HOST is set (e.g. a free transactional-email plan); otherwise mail is only logged.

@@ -9,6 +9,7 @@ independent: a failing step is reported and the job exits non-zero, but the othe
 - parent_weekly_reports: the weekly in-app summary for parents (acts only on Friday evening, Cairo time)
 - purge_orphan_media: uploads never attached to a submission/feedback after 48 hours (needs object storage)
 - purge_reviewed_recordings: student recordings 48 hours after the teacher's review (needs object storage)
+- clearsessions: deletes expired sign-in sessions (learners' app and admin portal), Django's own command
 - ops_stats: one aggregate log line (database size and connections, stored media, failed uploads) that the
   monitoring log metrics read; it never contains names, emails or object keys
 """
@@ -26,7 +27,7 @@ class Command(BaseCommand):
 
     def handle(self, **_):
         steps = ["push_retry", "session_reminders", "generate_reviews", "quran_reminders", "teacher_reminders", "adhkar_reminders", "sync_circle_members", "generate_recurring_sessions", "waitlist_tick", "archive_smoke_accounts", "parent_weekly_reports", "owner_activity",
-                 "send_pending_setup_emails", "google_calendar_sync"]
+                 "send_pending_setup_emails", "google_calendar_sync", "clearsessions"]
         if settings.MEDIA_STORAGE != "none":
             steps += ["purge_orphan_media", "purge_reviewed_recordings"]
         failed = []

@@ -61,15 +61,17 @@ def start_admin_session(request, response, user) -> None:
     from django.contrib.sessions.backends.db import SessionStore
     from django.middleware.csrf import rotate_token
 
+    from .sessions import start_admin
+
     s = SessionStore()
     s[SESSION_KEY], s[BACKEND_SESSION_KEY], s[HASH_SESSION_KEY] = str(user.pk), user.backend, user.get_session_auth_hash()
-    s.set_expiry(settings.SESSION_COOKIE_AGE)
+    start_admin(s)  # 7 days without use, renewed while used (sessions.py)
     s.save()
     rotate_token(request)
     from django.contrib.auth.models import update_last_login
 
     update_last_login(None, user)  # the portal session bypasses django.contrib.auth.login (shown in «الإدارة والصلاحيات»)
-    response.set_cookie(ADMIN_COOKIE, s.session_key, max_age=settings.SESSION_COOKIE_AGE, httponly=True,
+    response.set_cookie(ADMIN_COOKIE, s.session_key, max_age=s.get_expiry_age(), httponly=True,
                         secure=settings.SESSION_COOKIE_SECURE, samesite="Lax", path="/")
 
 
@@ -77,6 +79,7 @@ def end_admin_session(request, response) -> None:
     from django.contrib.sessions.backends.db import SessionStore
 
     key = request.COOKIES.get(ADMIN_COOKIE)
+    getattr(request, "_request", request)._halqa_admin_session = None  # never renewed after this (sessions.py)
     if key:
         SessionStore(session_key=key).delete()
     response.delete_cookie(ADMIN_COOKIE, path="/", samesite="Lax")
@@ -108,5 +111,6 @@ class AdminPortalSessionAuthentication(SessionAuthentication):
             s.delete()  # admin access removed or paused: the portal session ends (the teacher app is not affected)
             return None
         self.enforce_csrf(request)
+        request._request._halqa_admin_session = s  # renewed on the way out (sessions.SlidingSessionMiddleware)
         user._admin_ctx = has_admin_access(user)  # requests made in the portal carry admin authority (acts_as_admin)
         return user, None
