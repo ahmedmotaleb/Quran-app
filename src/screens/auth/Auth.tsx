@@ -55,6 +55,17 @@ export function Intro() {
 
 const prevent = (fn: () => void) => (e: FormEvent) => { e.preventDefault(); fn(); };
 
+/** Sign-in (audit B4): a browser or password manager can fill the fields without telling React. What is in the form
+ *  when it is sent is what the person sees, so that is what is used. */
+const submitLogin = (e: FormEvent<HTMLFormElement>) => {
+  e.preventDefault();
+  const f = new FormData(e.currentTarget);
+  const email = String(f.get('username') ?? ''); const pw = String(f.get('password') ?? '');
+  const L = useApp.getState().login;
+  if ((email && email !== L.email) || (pw && pw !== L.pw)) up('login', { email: email || L.email, pw: pw || L.pw });
+  doLogin();
+};
+
 /** «طالب / معلم / ولي أمر» at the top of the sign-in (default طالب). For طالب and معلم the server checks the account has
  *  that role (`wrong_role`, no session); the parent sign-in is unchanged. The choice never grants a role. */
 const WHO: Record<Who, { label: string; title: string; sub: string }> = {
@@ -69,7 +80,7 @@ export function Login() {
   const E = L.errors;
   const who = L.who; const W = WHO[who];
   return (
-    <form onSubmit={prevent(doLogin)} noValidate style={{ minHeight: '100%', display: 'flex', flexDirection: 'column', padding: '12px 20px 24px', gap: 18 }}>
+    <form onSubmit={submitLogin} noValidate style={{ minHeight: '100%', display: 'flex', flexDirection: 'column', padding: '12px 20px 24px', gap: 18 }}>
       <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2, marginTop: 4 }}>
         <Logo size={84} />
       </div>
@@ -93,14 +104,14 @@ export function Login() {
       </div>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
         <label htmlFor="lg-email" style={labelStyle}>البريد الإلكتروني أو رقم الهاتف</label>
-        <input id="lg-email" type="text" inputMode="email" dir="ltr" autoComplete="username" autoCapitalize="none" spellCheck={false} value={L.email} placeholder="name@example.com أو 010…" aria-invalid={!!E.email}
+        <input id="lg-email" name="username" type="text" inputMode="email" dir="ltr" autoComplete="username" autoCapitalize="none" spellCheck={false} value={L.email} placeholder="name@example.com أو 010…" aria-invalid={!!E.email}
           onChange={(e) => up('login', { email: e.target.value, errors: { ...E, email: null, role: null } })} style={inputStyle(E.email, true)} />
         <FieldError msg={E.email} />
       </div>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
         <label htmlFor="lg-pw" style={labelStyle}>كلمة المرور</label>
         <div style={{ position: 'relative' }}>
-          <input id="lg-pw" type={L.show ? 'text' : 'password'} dir="ltr" autoComplete="current-password" value={L.pw} aria-invalid={!!E.pw}
+          <input id="lg-pw" name="password" type={L.show ? 'text' : 'password'} dir="ltr" autoComplete="current-password" value={L.pw} aria-invalid={!!E.pw}
             onChange={(e) => up('login', { pw: e.target.value, errors: { ...E, pw: null } })} style={inputStyle(E.pw, true, { padding: '0 14px 0 52px' })} />
           <button type="button" onClick={() => up('login', { show: !L.show })} aria-label={L.show ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'}
             style={{ position: 'absolute', left: 2, top: 2, width: 48, height: 48, border: 'none', background: 'transparent', color: color.muted, display: 'grid', placeItems: 'center', cursor: 'pointer' }}>
@@ -108,6 +119,7 @@ export function Login() {
           </button>
         </div>
         <FieldError msg={E.pw} />
+        {E.hint && <p style={muted(13, { lineHeight: 1.7 })}>{E.hint}</p>}
         <button type="button" onClick={() => go('forgot')} style={linkBtn(14, { alignSelf: 'flex-start', padding: 0 })}>نسيت كلمة المرور؟</button>
       </div>
       <button type="submit" disabled={L.loading} style={primaryBtn()}>{L.loading ? 'جارٍ الدخول…' : 'تسجيل الدخول'}</button>

@@ -260,9 +260,19 @@ function onEnter(screen: Screen, p: Params) {
 
 export function startSplash() {
   clearTimeout(splashTimer);
-  splashTimer = setTimeout(() => { if (get().screen === 'splash') set({ screen: openedForSignIn ? 'login' : 'intro' }); }, 2000);
-  // Live: a still-valid session (cookie or stored token) goes straight to the app.
-  if (LIVE) live.bootstrap();
+  const leave = () => { if (get().screen === 'splash') set({ screen: openedForSignIn ? 'login' : 'intro' }); };
+  if (!LIVE) { splashTimer = setTimeout(leave, 2000); return; }
+  // Live: a still-valid session goes straight to the app. The splash waits for the server's answer (a server waking
+  // from zero instances can take several seconds) instead of showing the sign-in screen to a signed-in person after a
+  // fixed 2 s. It never waits more than 10 s: an answer after that still opens the app if nothing was typed (live.ts).
+  const started = Date.now();
+  splashTimer = setTimeout(leave, 10_000);
+  void live.bootstrap().then((r) => {
+    clearTimeout(splashTimer);
+    if (get().screen !== 'splash') return;
+    splashTimer = setTimeout(leave, Math.max(0, 2000 - (Date.now() - started)));
+    if (r === 'offline') toast('تعذّر الاتصال بالخادم. تحقق من الإنترنت؛ سنعيد المحاولة تلقائيًا.', 'alert');
+  });
 }
 export function skipSplash() { clearTimeout(splashTimer); set({ screen: 'intro' }); }
 export function restartSplash() { reset('splash', null); startSplash(); }

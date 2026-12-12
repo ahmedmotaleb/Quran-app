@@ -4,7 +4,8 @@ import {
   type AdminCircle, type AdminContent, type AdminSettings, type AdminUser, type Status, type UserRole,
 } from './adminData';
 import { DEMO_PASSWORD } from '@/data/demo';
-import { LIVE, ApiError, resetCsrf } from '@/api/client';
+import { LIVE, ApiError, resetCsrf, setSignedOutGate } from '@/api/client';
+import { canAutoEnter, restoreOutcome, retryDelay, signedOutGate } from '@/lib/authSession';
 import * as E from '@/api/endpoints';
 import { identifierError } from '@/store/store';
 
@@ -132,16 +133,35 @@ export const confirmAction = (title: string, body: string, ok: string, onOk: () 
 
 const NET = 'تعذّر الاتصال بالخادم. تحقق من الإنترنت وحاول مرة أخرى.';
 
-/** Live mode: restore an existing server session (admins only) after a refresh. */
-export async function adminRestore() {
+/** The portal session ended while the portal was open (7 days unused, signed out elsewhere, access removed): one move
+ *  to the sign-in form, however many requests answered 401 at once. */
+const gate = signedOutGate(() => {
+  resetCsrf();
+  set({ ...initial(), restoring: false, login: { ...initial().login, errors: { form: 'انتهت جلستك. سجّل الدخول مرة أخرى.' } } });
+});
+setSignedOutGate(gate);
+
+/** Live mode: restore an existing server session (admins only) after a refresh. Only the server saying "no session"
+ *  shows the sign-in form as signed out; offline, the check is repeated (and the form is never cleared or replaced
+ *  while the admin is typing). */
+export async function adminRestore(attempt = 0): Promise<void> {
   if (!LIVE) return;
   try {
     const u = await E.me();
+    if (get().authed) return;
+    const L = get().login;
+    if (attempt > 0 && !canAutoEnter('login', { email: L.email, pw: L.pw, loading: L.loading })) return; // C4
     // A teacher with admin access («معلم + إدارة») keeps role «teacher»; the portal session gives the admin access.
-    if (u.role === 'admin' || (u.admin_access?.teacher_admin && u.admin_access.active)) set({ authed: true, me: u, restoring: false });
+    if (u.role === 'admin' || (u.admin_access?.teacher_admin && u.admin_access.active)) { gate.arm(); set({ authed: true, me: u, restoring: false }); }
     else set({ restoring: false, login: { ...get().login, errors: { email: 'أنت مسجّل الدخول بحساب ليس للإدارة. سجّل الدخول بحساب الإدارة للمتابعة.' } } });
-  } catch {
-    set({ restoring: false }); // 401/403: no session — show the sign-in form
+  } catch (e) {
+    if (restoreOutcome(e instanceof ApiError ? e.status : 0) === 'out') { set({ restoring: false }); return; }
+    if (attempt === 0) set({ restoring: false, login: { ...get().login, errors: { form: NET } } });
+    if (attempt < 12) {
+      const again = () => { clearTimeout(t); window.removeEventListener('online', again); void adminRestore(attempt + 1); };
+      const t = setTimeout(again, retryDelay(attempt));
+      window.addEventListener('online', again);
+    }
   }
 }
 
@@ -158,6 +178,7 @@ async function adminLoginLive() {
     const trust = L.needOtp && L.trust;
     const r = await E.adminLogin(em, L.pw, L.otp.trim(), trust);
     resetCsrf(); // Django rotates the CSRF token on sign-in
+    gate.arm();
     set({ authed: true, me: r.user, login: initial().login });
     if (trust && r.trusted_device) toast('تم تذكّر هذا الجهاز لمدة 30 يومًا');
   } catch (err) {
@@ -182,6 +203,7 @@ export function adminLogin() {
   setTimeout(() => set({ authed: true, login: initial().login }), 600);
 }
 export async function adminLogout() {
+  gate.disarm(); // the 401s that follow a deliberate sign-out are expected
   if (LIVE) { try { await E.logout(); } catch { /* already signed out */ } resetCsrf(); }
   set({ ...initial(), restoring: false }); // clears every piece of admin data held in memory
 }

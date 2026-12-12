@@ -106,7 +106,14 @@ function AdminLogin() {
   const up = (o: Partial<typeof L>) => setAdmin({ login: { ...L, ...o } });
   return (
     <div style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', padding: 16 }}>
-      <form noValidate onSubmit={(e: FormEvent) => { e.preventDefault(); adminLogin(); }}
+      <form noValidate onSubmit={(e: FormEvent<HTMLFormElement>) => {
+        e.preventDefault();
+        // Autofill a browser did not report to React (audit B4): use what the form holds.
+        const f = new FormData(e.currentTarget); const em = String(f.get('username') ?? ''); const pw = String(f.get('password') ?? '');
+        const cur = useAdmin.getState().login;
+        if ((em && em !== cur.email) || (pw && pw !== cur.pw)) setAdmin({ login: { ...cur, email: em || cur.email, pw: pw || cur.pw } });
+        adminLogin();
+      }}
         style={{ ...card, width: '100%', maxWidth: 420, padding: 28, display: 'flex', flexDirection: 'column', gap: 16, borderRadius: 20 }}>
         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4 }}>
           <Logo size={72} />
@@ -115,13 +122,13 @@ function AdminLogin() {
         </div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
           <label htmlFor="ad-email" style={labelStyle}>البريد الإلكتروني أو رقم الهاتف</label>
-          <input id="ad-email" type="text" inputMode="email" dir="ltr" autoComplete="username" autoCapitalize="none" spellCheck={false} value={L.email} placeholder="admin@halqa.app" aria-invalid={!!L.errors.email}
+          <input id="ad-email" name="username" type="text" inputMode="email" dir="ltr" autoComplete="username" autoCapitalize="none" spellCheck={false} value={L.email} placeholder="admin@halqa.app" aria-invalid={!!L.errors.email}
             onChange={(e) => up({ email: e.target.value, errors: { ...L.errors, email: null } })} style={inputStyle(L.errors.email, true)} />
           <FieldError msg={L.errors.email} />
         </div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
           <label htmlFor="ad-pw" style={labelStyle}>كلمة المرور</label>
-          <input id="ad-pw" type="password" dir="ltr" autoComplete="current-password" value={L.pw} aria-invalid={!!L.errors.pw}
+          <input id="ad-pw" name="password" type="password" dir="ltr" autoComplete="current-password" value={L.pw} aria-invalid={!!L.errors.pw}
             onChange={(e) => up({ pw: e.target.value, errors: { ...L.errors, pw: null } })} style={inputStyle(L.errors.pw, true)} />
           <FieldError msg={L.errors.pw} />
         </div>

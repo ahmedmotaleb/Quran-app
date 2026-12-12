@@ -10,7 +10,8 @@ import { syncPush } from '@/pwa/push';
 import { stripTitle } from '@/lib/names';
 import { diag } from '@/services/diag';
 import * as E from '@/api/endpoints';
-import { ApiError, api, resetCsrf } from '@/api/client';
+import { ApiError, api, resetCsrf, setSignedOutGate } from '@/api/client';
+import { canAutoEnter, restoreOutcome, retryDelay, signedOutGate, type RestoreOutcome } from '@/lib/authSession';
 import { TZS } from '@/data/demo';
 import type { Feedback, Recording, Role, Slot } from '@/data/types';
 import { dayOffset, deviceZone, fmtRelative, wallClock, zonedToIso } from '@/lib/time';
@@ -63,6 +64,7 @@ if (typeof document !== 'undefined') {
 }
 
 function applyUser(u: E.Me) {
+  if (u.role !== 'admin') gate.arm(); // a live session: the next 401 means it ended
   // Shown name: a teacher with «الأستاذ» / «الأستاذة» (lib/names.ts); the stored name stays in `me.full_name`.
   const name = u.display_name || u.full_name || u.email;
   setState((s) => ({
@@ -170,16 +172,48 @@ export async function loadPublicSettings() {
 
 /** On startup: restore the session (cookie on web, stored token on Android). Runs once even if called twice
  * (React StrictMode re-runs effects in development), so a late duplicate can't yank the user back to home. */
-let booting: Promise<boolean> | null = null;
-export function bootstrap(): Promise<boolean> {
+let booting: Promise<RestoreOutcome> | null = null;
+export function bootstrap(): Promise<RestoreOutcome> {
   booting ??= restoreSession();
   return booting;
 }
-async function restoreSession(): Promise<boolean> {
+
+/** Offline (or the server still waking) at startup: check again in the background, and as soon as the phone is back
+ *  online. Stops once signed in, once the server says there is no session, or after about ten minutes. */
+let retrying: ReturnType<typeof setTimeout> | null = null;
+function retryRestore(attempt: number) {
+  if (retrying || attempt > 12) return;
+  const again = () => {
+    if (retrying) clearTimeout(retrying);
+    retrying = null;
+    window.removeEventListener('online', again);
+    if (get().me) return;
+    void checkSession().then((r) => { if (r === 'offline') retryRestore(attempt + 1); });
+  };
+  retrying = setTimeout(again, retryDelay(attempt));
+  window.addEventListener('online', again);
+}
+
+async function restoreSession(): Promise<RestoreOutcome> {
   void loadPublicSettings();
+  const r = await checkSession();
+  if (r === 'offline') retryRestore(0);
+  return r;
+}
+
+async function checkSession(): Promise<RestoreOutcome> {
+  let u: E.Me;
   try {
-    const u = await E.me();
-    if (u.role === 'admin') return false;
+    u = await E.me();
+  } catch (e) {
+    // Only the server saying "no session" means signed out; a network error or a server still starting does not.
+    return restoreOutcome(e instanceof ApiError ? e.status : 0);
+  }
+  if (u.role === 'admin') return 'out';
+  if (get().me) return 'in';
+  // C4: found late (slow start, back online). Never pull someone away from a sign-in they have started.
+  if (!canAutoEnter(get().screen, get().login)) return 'out';
+  try {
     applyUser(u);
     void syncZone();
     reset(homeFor(u.role), u.role);
@@ -189,10 +223,8 @@ async function restoreSession(): Promise<boolean> {
     void syncPush(); // a device that already allowed notifications stays registered for this account (never prompts)
     void openFromHash(); // opened from a tapped phone notification
     afterProviderSignIn(u.role);
-    return true;
-  } catch {
-    return false;
-  }
+  } catch { /* signed in; data loads on the next poll */ }
+  return 'in';
 }
 
 /** Back from Google / Apple / Microsoft (screens/auth/Social.tsx reloads the app): a new student continues with the
@@ -226,9 +258,10 @@ export async function login(email: string, password: string) {
     await loadData();
   } catch (e) {
     const err = e as ApiError;
-    const field = err.code === 'bad_credentials' || err.code === 'account_pending' || err.code === 'account_suspended' || err.code === 'admin_portal_only' ? 'email' : null;
+    const field = ['bad_credentials', 'account_pending', 'account_suspended', 'account_closed', 'account_locked', 'admin_portal_only'].includes(err.code) ? 'email' : null;
     if (err.code === 'wrong_role') { up('login', { loading: false, errors: { role: err.message } }); return; }  // no session was created
-    up('login', { loading: false, errors: { email: err.field?.('email') ?? (field ? err.message : null), pw: err.field?.('password') ?? null } });
+    up('login', { loading: false, errors: { email: err.field?.('email') ?? (field ? err.message : null), pw: err.field?.('password') ?? null,
+      hint: err.code === 'bad_credentials' && err.hint ? err.hint : null } });
     if (!field && !err.fields?.email && !err.fields?.password) toast(msg(e), 'alert');
   }
 }
@@ -291,7 +324,26 @@ if (typeof window !== 'undefined') {
   });
 }
 
+/** Everything the previous account left in memory. */
+function clearAccount() {
+  resetAssignmentRev();
+  resetCsrf();
+  media.discardRecorder(); // the next account never sees this one's recording (device copies are per account)
+  setState({ me: null, pendingRecs: [], tasks: [], sessions: [], fb: {}, recs: {}, avail: {}, reviews: null, students: [], teachers: [], parent: null, tsched: null, subs: [], lessons: null, lessonCur: null, tests: null, lq: null, grading: null });
+}
+
+/** The session ended while the app was open (30 days unused, signed out from another device, password changed,
+ *  suspended): one move to the sign-in screen, however many requests answered 401 at once. */
+const gate = signedOutGate(() => {
+  const r = get().role; const who = r === 'teacher' || r === 'parent' ? r : 'student';
+  clearAccount();
+  reset('login', null, { login: { email: '', pw: '', show: false, errors: {}, loading: false, parent: who === 'parent', who } });
+  toast('انتهت جلستك. سجّل الدخول مرة أخرى.', 'alert');
+});
+setSignedOutGate(gate);
+
 export async function logout() {
+  gate.disarm(); // the 401s that follow a deliberate sign-out are expected
   resetAssignmentRev();
   // This device stops receiving THIS account's phone notifications: the server removes its record of this device
   // (other devices keep theirs). The browser's subscription is KEPT (owner report 13 Nov 2026: dropping it made the
