@@ -61,7 +61,12 @@ def _person_perm(view, request):
 def _status_perm(view, request):
     return "users.archive" if str(request.data.get("status", "")) == AccountStatus.ARCHIVED else "users.suspend"
 
-BAD_CREDENTIALS = ApiError("bad_credentials", "البريد أو رقم الهاتف أو كلمة المرور غير صحيحة.", 400)
+BAD_CREDENTIALS_MESSAGE = "البريد أو رقم الهاتف أو كلمة المرور غير صحيحة."
+# Shown under the error for every failure (the same for every account, so it never tells whether an address exists):
+# the commonest "my password is right" cause is an account that never had a password (audit B1).
+LOGIN_HINT = ("إن أنشأت حسابك بـ Google أو Apple أو Microsoft فاستخدم الزر نفسه، وإن أنشأته الإدارة لك ولم تعيّن كلمة "
+              "مرور بعد فاستخدم «نسيت كلمة المرور».")
+BAD_CREDENTIALS = ApiError("bad_credentials", BAD_CREDENTIALS_MESSAGE, 400, extra={"hint": LOGIN_HINT})
 
 
 def _resolve_identifier(ident: str) -> tuple[str, str]:
@@ -70,9 +75,11 @@ def _resolve_identifier(ident: str) -> tuple[str, str]:
     identifier names an account, so switching between email and phone never resets the failure count."""
     from . import phones
 
+    from .backends import normalize_email
+
     ident = ident.strip()
     if "@" in ident:
-        e = ident.lower()
+        e = normalize_email(ident)
         return e, e
     phone = phones.normalize(ident)
     if not phone:
@@ -88,24 +95,45 @@ def _lock_key(email: str) -> str:
     return "login-fail:" + hashlib.sha256(email.encode()).hexdigest()[:32]  # no address stored (LoginFailure.key)
 
 
-def _locked(email: str) -> bool:
+def _client_ip(request) -> str:
+    from rest_framework.throttling import BaseThrottle
+
+    return BaseThrottle().get_ident(request) or ""  # honours NUM_PROXIES, like the rate limits
+
+
+def _pair_key(email: str, request) -> str:
+    """This account from this network address (audit C2): a stranger's guesses lock only their own address."""
+    import hashlib
+
+    return _lock_key(email) + ":" + hashlib.sha256(_client_ip(request).encode()).hexdigest()[:16]
+
+
+def _lock_rules(email: str, request) -> list[tuple[str, int]]:
+    """(key, limit) pairs: the account from this address, and the account from anywhere (a spread-out attack)."""
+    rules = [(_lock_key(email), settings.LOGIN_LOCKOUT_GLOBAL_FAILURES)]
+    if request is not None:
+        rules.insert(0, (_pair_key(email, request), settings.LOGIN_LOCKOUT_FAILURES))
+    return rules
+
+
+def _locked(email: str, request=None) -> bool:
     from .models import LoginFailure
 
-    return LoginFailure.objects.filter(key=_lock_key(email), failures__gte=settings.LOGIN_LOCKOUT_FAILURES,
-                                       expires_at__gt=timezone.now()).exists()
+    now = timezone.now()
+    return any(LoginFailure.objects.filter(key=k, failures__gte=limit, expires_at__gt=now).exists()
+               for k, limit in _lock_rules(email, request))
 
 
 def _clear_failures(email: str) -> None:
+    """A successful sign-in or a password reset ends every lock on the account, from every address."""
     from .models import LoginFailure
 
-    LoginFailure.objects.filter(key=_lock_key(email)).delete()
+    LoginFailure.objects.filter(key__startswith=_lock_key(email)).delete()
 
 
-def _record_failure(email: str) -> None:
-    """Per-account counter, independent of IP, so a spread-out guessing attack is stopped too. One atomic upsert in
-    PostgreSQL: concurrent failures on any worker or instance are all counted. Failures count within
-    LOGIN_LOCKOUT_MINUTES of the first; the one that reaches the limit locks the account for a full
-    LOGIN_LOCKOUT_MINUTES from that moment."""
+def _bump(key: str, limit: int) -> int:
+    """One atomic upsert in PostgreSQL: concurrent failures on any worker or instance are all counted. Failures count
+    within LOGIN_LOCKOUT_MINUTES of the first; the one that reaches the limit locks for a full LOGIN_LOCKOUT_MINUTES."""
     from django.db import connection
 
     from .models import LoginFailure
@@ -122,14 +150,40 @@ def _record_failure(email: str) -> None:
                                     WHEN {t}.failures + 1 = %(limit)s THEN EXCLUDED.expires_at
                                     ELSE {t}.expires_at END
                 RETURNING failures""",
-            {"k": _lock_key(email), "now": now, "until": until, "limit": settings.LOGIN_LOCKOUT_FAILURES},
+            {"k": key, "now": now, "until": until, "limit": limit},
         )
-        n = c.fetchone()[0]
+        return c.fetchone()[0]
+
+
+def _record_failure(email: str, request=None) -> None:
+    """Counts a failed sign-in (or authenticator code) for the account from this address and from anywhere."""
+    from .models import LoginFailure
+
+    locked = False
+    for key, limit in _lock_rules(email, request):
+        locked |= _bump(key, limit) == limit
     # Rows of windows that ended a day ago are of no further use (indexed; failed sign-ins are rate limited per IP).
-    LoginFailure.objects.filter(expires_at__lt=now - timedelta(days=1)).delete()
-    if n == settings.LOGIN_LOCKOUT_FAILURES:
+    LoginFailure.objects.filter(expires_at__lt=timezone.now() - timedelta(days=1)).delete()
+    if locked:
         audit("auth.locked", email_domain=email.split("@")[-1] if "@" in email else "", minutes=settings.LOGIN_LOCKOUT_MINUTES)
         log.warning("auth_locked", extra={"minutes": settings.LOGIN_LOCKOUT_MINUTES})
+
+
+def _failure_reason(email: str, password: str) -> str:
+    """Why a sign-in failed, for the server log only (audit B5). Never the address, the password or a hash."""
+    if not email:
+        return "unknown_identifier"
+    u = User.objects.filter(email__iexact=email).only("password", "is_active", "status").first()
+    if u is None:
+        return "unknown_account"
+    if u.status == AccountStatus.DELETED:
+        return "deleted"
+    if not u.has_usable_password():
+        return "no_password"  # admin-created, imported, or Google/Apple/Microsoft-only: «نسيت كلمة المرور» sets one
+    if u.is_active:
+        # No second hash for an open account: a wrong password must take as long as an unknown address.
+        return "bad_password"
+    return "inactive" if u.check_password(password) else "bad_password"
 
 
 def _session_payload(request, user, client: str, device: str, method: str = "password"):
@@ -141,7 +195,7 @@ def _session_payload(request, user, client: str, device: str, method: str = "pas
         data["token"] = raw  # shown once; the app keeps it in protected device storage
         record_session(request, user, method=method, token=tok)
     else:
-        login(request, user)
+        login(request, user, backend="apps.accounts.backends.EmailBackend")
         record_session(request, user, method=method)   # «الأجهزة المسجّلة»
     return data
 
@@ -192,8 +246,15 @@ WRONG_ROLE = {
 class _BaseLogin(APIView):
     authentication_classes: list = []
     permission_classes = [AllowAny]
-    throttle_scope = "auth"
+    throttle_scope = "login"  # flood guard on every request; failed attempts have their own limit (throttles.py)
     portal = "learning"
+
+    def get_throttles(self):
+        from rest_framework.throttling import ScopedRateThrottle
+
+        from .throttles import LoginFailureThrottle
+
+        return [ScopedRateThrottle(), LoginFailureThrottle()]
 
     def post(self, request):
         s = LoginSerializer(data=request.data)
@@ -201,18 +262,34 @@ class _BaseLogin(APIView):
         d = s.validated_data
         email, lock = _resolve_identifier(d["identifier"])
         via = "email" if "@" in d["identifier"] else "phone"
-        if _locked(lock):
+        if _locked(lock, request):
+            log.warning("login_failed", extra={"portal": self.portal, "via": via, "reason": "locked"})
             raise LOCKED
         # Unknown identifiers still run the password hasher (same timing as a wrong password).
         user = authenticate(request, username=email or "unknown@account.invalid", password=d["password"])
         if user is None:
-            audit("auth.login_failed", request=request, email_domain=email.split("@")[-1] if email else "", via=via, portal=self.portal)
-            log.warning("login_failed", extra={"portal": self.portal})
-            _record_failure(lock)
+            reason = _failure_reason(email, d["password"])
+            if reason == "inactive":
+                # The right password for a closed account: say so instead of "wrong password" (audit B3).
+                log.warning("login_failed", extra={"portal": self.portal, "via": via, "reason": reason})
+                audit("auth.login_failed", request=request, email_domain=email.split("@")[-1], via=via, portal=self.portal, reason=reason)
+                raise ApiError("account_closed", "هذا الحساب مغلق. تواصل مع إدارة الحلقة.", 403)
+            audit("auth.login_failed", request=request, email_domain=email.split("@")[-1] if email else "", via=via, portal=self.portal,
+                  reason=reason)
+            log.warning("login_failed", extra={"portal": self.portal, "via": via, "reason": reason})
+            _record_failure(lock, request)
+            from .throttles import LoginFailureThrottle
+
+            LoginFailureThrottle.record(request)
             raise BAD_CREDENTIALS
         if user.status in (AccountStatus.SUSPENDED, AccountStatus.ARCHIVED):
+            log.warning("login_refused", extra={"portal": self.portal, "via": via, "reason": user.status})
             raise ApiError("account_suspended", "تم إيقاف هذا الحساب. تواصل مع إدارة الحلقة.", 403)
+        if user.status == AccountStatus.DELETED:
+            log.warning("login_refused", extra={"portal": self.portal, "via": via, "reason": "deleted"})
+            raise ApiError("account_closed", "هذا الحساب مغلق. تواصل مع إدارة الحلقة.", 403)
         if not user.can_sign_in:
+            log.warning("login_refused", extra={"portal": self.portal, "via": via, "reason": "pending"})
             raise ApiError("account_pending", "حسابك بانتظار اعتماد الإدارة.", 403)
         self.check_portal(user, d)
         _clear_failures(lock)
@@ -271,7 +348,7 @@ class AdminLoginView(_BaseLogin):
             if d["otp"]:
                 audit("auth.mfa_failed", actor=user, target=user, request=self.request, portal="admin")
                 log.warning("mfa_failed", extra={"portal": "admin"})
-                _record_failure(user.email)
+                _record_failure(user.email, self.request)
             raise ApiError("mfa_required" if not d["otp"] else "mfa_invalid",
                            "أدخل رمز التحقق من تطبيق المصادقة." if not d["otp"] else "رمز التحقق غير صحيح.", 401)
         self.remember_device = bool(user.mfa_enabled and d["trust_device"] and d["client"] != "native")
@@ -400,12 +477,23 @@ class PasswordResetView(APIView):
         user.set_password(pw)
         user.save(update_fields=["password"])
         AuthToken.objects.filter(user=user, revoked_at__isnull=True).update(revoked_at=timezone.now())
+        _end_other_sessions(user, keep=None)   # every browser and app signs in again with the new password (C6)
+        _clear_failures(user.email)            # the owner of the mailbox is not kept locked out
         audit("auth.password_reset", actor=user, target=user, request=request)
         if first and user.role == Role.TEACHER and not getattr(getattr(user, "teacher_profile", None), "approved_at", None):
             from .teacher_onboarding import notify_admins_teacher_ready
 
             notify_admins_teacher_ready(user)
         return Response({"message": "تم تعيين كلمة المرور. سجّل الدخول من جديد."})
+
+
+def _end_other_sessions(user, keep) -> None:
+    """End the user's signed-in devices except `keep` (their web session or app token, and its push registration)."""
+    from .models import LoginSession
+    from .social import end_session
+
+    for s in LoginSession.objects.filter(user=user, ended_at__isnull=True).exclude(pk=getattr(keep, "pk", None)):
+        end_session(s)
 
 
 class PasswordChangeView(APIView):
@@ -426,6 +514,10 @@ class PasswordChangeView(APIView):
         # Sign out other devices: revoke all native tokens except the one making this request.
         keep = request.auth.pk if isinstance(request.auth, AuthToken) else None
         AuthToken.objects.filter(user=user, revoked_at__isnull=True).exclude(pk=keep).update(revoked_at=timezone.now())
+        from .social import current_session
+
+        cur = current_session(request)
+        _end_other_sessions(user, keep=cur)  # «الأجهزة المسجّلة» no longer lists them (C6)
         from .authentication import is_admin_portal
 
         if isinstance(request.auth, AuthToken):
@@ -444,7 +536,10 @@ class PasswordChangeView(APIView):
                 portal[HASH_SESSION_KEY] = user.get_session_auth_hash()
                 portal.save()
         else:
-            update_session_auth_hash(request, user)
+            update_session_auth_hash(request, user)  # also gives this browser a new session key
+            if cur is not None and cur.session_key:
+                cur.session_key = request.session.session_key or ""
+                cur.save(update_fields=["session_key"])
         audit("auth.password_changed", actor=user, target=user, request=request)
         return Response(status=status.HTTP_204_NO_CONTENT)
 

@@ -299,12 +299,12 @@ def require_fresh_mfa(request) -> None:
     # keep guessing; while locked, even a correct code is refused.
     from .views import LOCKED, _locked, _record_failure
 
-    if _locked(u.email):
+    if _locked(u.email, request):
         raise LOCKED
     if not totp.verify(u.mfa_secret, code):
         from apps.core.audit import audit
 
-        _record_failure(u.email)
+        _record_failure(u.email, request)
         audit("auth.mfa_failed", actor=u, target=u, request=request, step="fresh")
         raise ApiError("fresh_mfa_invalid", "رمز التحقق غير صحيح. أدخل الرمز الحالي وحاول مرة أخرى.", 403,
                        {"otp": ["رمز التحقق غير صحيح. أدخل الرمز الحالي وحاول مرة أخرى."]})

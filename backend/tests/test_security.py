@@ -46,7 +46,8 @@ def test_mfa_requirement_can_be_off_in_development(world, settings):
 
 # ---- lockout and throttles ------------------------------------------------------------
 def test_account_locks_after_repeated_failures_from_any_ip(world, settings, client):
-    settings.LOGIN_LOCKOUT_FAILURES = 3
+    """A guessing attack spread over many addresses still locks the account (the account-wide limit, audit C2)."""
+    settings.LOGIN_LOCKOUT_FAILURES, settings.LOGIN_LOCKOUT_GLOBAL_FAILURES = 10, 3
     settings.REST_FRAMEWORK = {**settings.REST_FRAMEWORK, "DEFAULT_THROTTLE_RATES": {**settings.REST_FRAMEWORK["DEFAULT_THROTTLE_RATES"], "auth": "1000/min"}}
     for i in range(3):
         r = client.post("/api/v1/auth/login", {"email": "S1@x.test", "password": "wrong"}, format="json", REMOTE_ADDR=f"10.0.0.{i}")
@@ -68,7 +69,7 @@ def test_lockout_lasts_the_full_period_from_the_locking_failure(settings, monkey
 
     from apps.accounts import views as v
 
-    settings.LOGIN_LOCKOUT_FAILURES, settings.LOGIN_LOCKOUT_MINUTES = 3, 15
+    settings.LOGIN_LOCKOUT_GLOBAL_FAILURES, settings.LOGIN_LOCKOUT_MINUTES = 3, 15
     t0 = timezone.now()
     at = lambda minutes: monkeypatch.setattr(timezone, "now", lambda: t0 + timedelta(minutes=minutes))  # noqa: E731
     for m in (0, 10, 14):  # inside one 15-minute window
@@ -90,7 +91,7 @@ def test_old_failures_outside_the_window_do_not_add_up(settings, monkeypatch):
 
     from apps.accounts import views as v
 
-    settings.LOGIN_LOCKOUT_FAILURES, settings.LOGIN_LOCKOUT_MINUTES = 3, 15
+    settings.LOGIN_LOCKOUT_GLOBAL_FAILURES, settings.LOGIN_LOCKOUT_MINUTES = 3, 15
     t0 = timezone.now()
     for m in (0, 10, 16):  # the third falls in a new window
         monkeypatch.setattr(timezone, "now", lambda m=m: t0 + timedelta(minutes=m))
@@ -110,7 +111,7 @@ def test_concurrent_failures_are_all_counted(settings):
     from apps.accounts.models import LoginFailure
     from apps.core.models import AuditEvent
 
-    settings.LOGIN_LOCKOUT_FAILURES = 20
+    settings.LOGIN_LOCKOUT_GLOBAL_FAILURES = 20
     go, errors = threading.Barrier(20), []
 
     def guess():
