@@ -36,10 +36,21 @@ class Notification(models.Model):
 
 class PushSubscription(models.Model):
     """One browser/device that agreed to receive push notifications (pack prompt 18). Deleting it is the opt-out;
-    endpoints the push service reports as gone are removed automatically."""
+    endpoints the push service reports as gone are removed automatically.
+
+    A browser has one push endpoint, shared by the learners' app and the admin portal (same service worker). Each of
+    the two keeps its own row (`portal`), so the owner's phone gets the administration's notices AND those of the app
+    account signed in on it (owner report 23 Dec 2026: opening the app with a student account took the phone away from
+    the admin account). Within one portal the endpoint still belongs to one account: signing in as someone else there
+    moves it."""
+
+    class Portal(models.TextChoices):
+        APP = "app", "التطبيق"
+        ADMIN = "admin", "لوحة الإدارة"
 
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="push_subscriptions")
-    endpoint = models.URLField(max_length=1000, unique=True)
+    endpoint = models.URLField(max_length=1000, db_index=True)
+    portal = models.CharField(max_length=8, choices=Portal.choices, default=Portal.APP)
     p256dh = models.CharField(max_length=200)
     auth = models.CharField(max_length=100)
     device = models.CharField(max_length=120, blank=True)
@@ -58,6 +69,9 @@ class PushSubscription(models.Model):
     # never reached the phone).
     last_receipt_at = models.DateTimeField(null=True, blank=True)
     last_receipt = models.CharField(max_length=60, blank=True, default="")
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["endpoint", "portal"], name="push_endpoint_per_portal")]
 
 
 class ReminderSettings(models.Model):

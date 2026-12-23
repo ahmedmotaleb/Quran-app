@@ -74,6 +74,16 @@ export function GoogleCalendarCard() {
 }
 
 /* ---------------- «+ إنشاء جلسة» ---------------- */
+/** On a student's page (owner request 23 Dec 2026: a new student's teacher is told to give them a time): «حدّد موعد
+ *  جلسة» opens the same form with that student already chosen. */
+export function ScheduleStudentButton({ student, name }: { student: number; name: string }) {
+  const [open, setOpen] = useState(false);
+  return <>
+    <button onClick={() => setOpen(true)} data-testid="schedule-student" style={primaryBtn(52, 16)}><Icon name="cal" /> حدّد موعد جلسة مع {name.split(' ')[0]}</button>
+    {open && <CreateSessionForm initial={[student]} onClose={() => setOpen(false)} />}
+  </>;
+}
+
 export function CreateSessionButton() {
   const [open, setOpen] = useState<null | 'plan' | 'now'>(null);
   return <>
@@ -90,12 +100,12 @@ export function CreateSessionButton() {
 
 type Mode = 'individual' | 'group' | 'circle';
 
-function CreateSessionForm({ onClose, now = false }: { onClose: () => void; now?: boolean }) {
+function CreateSessionForm({ onClose, now = false, initial = [] }: { onClose: () => void; now?: boolean; initial?: number[] }) {
   const tz = tzOf(useApp((s) => s.tz)).iana;
   const [gs, setGs] = useState<E.ApiGoogleStatus | null>(null);
   const [circles, setCircles] = useState<{ id: number; name: string }[]>([]);
   const [mode, setMode] = useState<Mode>('individual');
-  const [picked, setPicked] = useState<number[]>([]);
+  const [picked, setPicked] = useState<number[]>(initial);
   const [weekly, setWeekly] = useState(false);
   const [days, setDays] = useState<{ weekday: number; time: string }[]>([]);
   const [v, setV] = useState({ circle: '', topic: 'hifz' as E.SessionTopic, date: '', time: '19:00', minutes: 45, title: '', prep_note: '', link: '', ends_on: '' });

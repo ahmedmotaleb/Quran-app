@@ -65,7 +65,7 @@ def test_subscribe_receive_generic_text_and_opt_out(world, keys, monkeypatch):
     assert "الملك" not in json.dumps(payload, ensure_ascii=False) and "فلان" not in json.dumps(payload, ensure_ascii=False)
     notify(world.s2, "feedback_new", "x", dedupe="t2")  # other users' devices are not touched
     assert len(fake.sent) == 1
-    assert c.delete("/api/v1/push/subscriptions", {"endpoint": SUB["endpoint"]}, format="json").json() == {"removed": 1}
+    assert c.delete("/api/v1/push/subscriptions", {"endpoint": SUB["endpoint"]}, format="json").json() == {"removed": 1, "shared": False}
     notify(world.s1, "assignment_new", "x", dedupe="t3")
     assert len(fake.sent) == 1  # opted out
 
@@ -85,7 +85,7 @@ def test_invalid_subscriptions_refused_and_shared_device_moves(world, keys):
     c.post("/api/v1/push/subscriptions", SUB, format="json")
     client_for(world.s2).post("/api/v1/push/subscriptions", SUB, format="json")  # same browser, another account signs in
     assert PushSubscription.objects.get(endpoint=SUB["endpoint"]).user_id == world.s2.id
-    assert client_for(world.s1).delete("/api/v1/push/subscriptions", SUB, format="json").json() == {"removed": 0}
+    assert client_for(world.s1).delete("/api/v1/push/subscriptions", SUB, format="json").json() == {"removed": 0, "shared": False}
 
 
 def test_preferences_mute_a_category_but_never_account_notices(world, keys, monkeypatch):

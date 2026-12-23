@@ -139,6 +139,13 @@ def allowed_push_endpoint(ep: str) -> bool:
     return False
 
 
+def portal_of(request) -> str:
+    """Which of this browser's two push registrations a request is about: the admin portal's, or the app's."""
+    from apps.accounts.authentication import is_admin_portal
+
+    return PushSubscription.Portal.ADMIN if is_admin_portal(request) else PushSubscription.Portal.APP
+
+
 class PushSubscriptions(APIView):
     throttle_scope = "push_subscribe"
 
@@ -166,18 +173,23 @@ class PushSubscriptions(APIView):
                           .values_list("pk", flat=True)[:extra])
             PushSubscription.objects.filter(pk__in=oldest).update(active=False, last_failure="replaced")
         device = str(request.headers.get("User-Agent", ""))[:120]
-        # An endpoint belongs to one browser: if another account used it on a shared device, it moves to this one.
-        # (Re)registering switches the device back on: a new subscription, or the same one after a failure.
-        PushSubscription.objects.update_or_create(endpoint=ep, defaults={
+        # An endpoint belongs to one browser. The app and the admin portal each keep their own registration of it, so
+        # the owner's phone gets both (models.PushSubscription). Within the same portal, if another account used it on
+        # a shared device, it moves to this one. (Re)registering switches the device back on.
+        PushSubscription.objects.update_or_create(endpoint=ep, portal=portal_of(request), defaults={
             "user": request.user, "p256dh": str(keys["p256dh"])[:200], "auth": str(keys["auth"])[:100], "device": device, "failures": 0,
             "active": True, "last_failure": "", "last_failure_at": None,
             "login_session": current_session(request)})
         return Response({"subscribed": True}, status=201)
 
     def delete(self, request):
-        """Opt out on this device (the app also unsubscribes the browser)."""
-        n, _ = PushSubscription.objects.filter(user=request.user, endpoint=str(request.data.get("endpoint", ""))).delete()
-        return Response({"removed": n})
+        """Opt out on this device, for this portal only. `shared`: the other portal still uses this browser's
+        subscription, so the app must NOT unsubscribe the browser (that would silence the other one too)."""
+        ep = str(request.data.get("endpoint", ""))
+        portal = portal_of(request)
+        n, _ = PushSubscription.objects.filter(user=request.user, endpoint=ep, portal=portal).delete()
+        shared = bool(ep) and PushSubscription.objects.filter(endpoint=ep).exclude(portal=portal).exists()
+        return Response({"removed": n, "shared": shared})
 
 
 # ---- admin diagnostics («الإشعارات على الأجهزة» in a person's record) -------------------------------------------
@@ -411,16 +423,19 @@ class PushRotate(APIView):
         # Same host allowlist as a new registration (M4): rotation must not point a device at an arbitrary URL.
         if not (allowed_push_endpoint(ep) and len(ep) <= 1000 and nk.get("p256dh") and nk.get("auth")):
             return Response(status=204)
-        row = PushSubscription.objects.filter(endpoint=str(old.get("endpoint", "")), p256dh=str(ok.get("p256dh", "")), auth=str(ok.get("auth", ""))).first()
-        if row is None or (row.endpoint != ep and PushSubscription.objects.filter(endpoint=ep).exists()):
-            return Response(status=204)
-        fields = {"endpoint": ep, "p256dh": str(nk["p256dh"])[:200], "auth": str(nk["auth"])[:100]}
-        # A device the cap switched off ("replaced") stays off: rotation must not bring the account over
-        # PUSH_MAX_DEVICES_PER_USER. It comes back only through a new registration, which applies the cap.
-        if row.last_failure != "replaced":
-            fields.update(active=True, failures=0, last_failure="", last_failure_at=None)
-        PushSubscription.objects.filter(pk=row.pk).update(**fields)
-        push.log.info("push_subscription_rotated", extra={"family": push.device_family(row.device)})
+        # The browser's one subscription may be registered for the app and for the admin portal: both move.
+        rows = list(PushSubscription.objects.filter(endpoint=str(old.get("endpoint", "")), p256dh=str(ok.get("p256dh", "")),
+                                                    auth=str(ok.get("auth", ""))))
+        for row in rows:
+            if row.endpoint != ep and PushSubscription.objects.filter(endpoint=ep, portal=row.portal).exists():
+                continue
+            fields = {"endpoint": ep, "p256dh": str(nk["p256dh"])[:200], "auth": str(nk["auth"])[:100]}
+            # A device the cap switched off ("replaced") stays off: rotation must not bring the account over
+            # PUSH_MAX_DEVICES_PER_USER. It comes back only through a new registration, which applies the cap.
+            if row.last_failure != "replaced":
+                fields.update(active=True, failures=0, last_failure="", last_failure_at=None)
+            PushSubscription.objects.filter(pk=row.pk).update(**fields)
+            push.log.info("push_subscription_rotated", extra={"family": push.device_family(row.device)})
         return Response(status=204)
 
 

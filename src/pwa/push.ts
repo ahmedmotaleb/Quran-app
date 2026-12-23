@@ -122,8 +122,10 @@ export async function disablePush(): Promise<PushState> {
   const reg = await registration();
   const sub = reg ? await reg.pushManager.getSubscription() : null;
   if (sub) {
-    await api('DELETE', 'push/subscriptions', { endpoint: sub.endpoint });   // only this device
-    await sub.unsubscribe().catch(() => {});
+    // Only this device, and only for this portal (the app or the admin portal). When the other one still uses the
+    // browser's subscription (the owner's phone), the browser stays subscribed so its notices keep arriving.
+    const r = await api<{ removed: number; shared?: boolean }>('DELETE', 'push/subscriptions', { endpoint: sub.endpoint });
+    if (!r?.shared) await sub.unsubscribe().catch(() => {});
   }
   return 'off';
 }

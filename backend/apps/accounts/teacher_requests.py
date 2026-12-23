@@ -230,7 +230,10 @@ def on_assigned(student, teacher, assignment_id: int | None = None, tell: bool =
     if not told:
         after_commit(student, "teacher_assigned", "تم تعيين معلمك", f"معلمك: {teacher_title(teacher)}.", link="/circles",
                      dedupe=f"{key}:student", data={"screen": "home"})
-    after_commit(teacher, "student_assigned", "طالب جديد", f"انضم {student.full_name} إلى طلابك.", link="/teacher/students",
+    from .reassign import new_student_notice
+
+    title, body = new_student_notice(student)
+    after_commit(teacher, "student_assigned", title, body, link="/teacher/students",
                  dedupe=f"{key}:teacher", data={"student": student.pk, "screen": "students"})
     Notification.objects.filter(recipient=student, kind__startswith="teacher_pick", read_at__isnull=True).update(read_at=timezone.now())
 
