@@ -62,7 +62,7 @@ GENERIC = [
     ("admin_activity_weekly_report", ("الحلقة · الإدارة", "تقرير نشاط الأسبوع جاهز.")),
     ("admin_activity", ("الحلقة · الإدارة", "تحديث جديد على نشاط الحلقة.")),
     ("admin", ("الحلقة · الإدارة", "تنبيه إداري جديد.")),
-    ("student_assigned", ("الحلقة", "انضم طالب جديد إلى طلابك.")),
+    ("student_assigned", ("الحلقة", "انضم طالب جديد إلى طلابك. حدّد له موعد الجلسة الأولى.")),
     ("student_moved", ("الحلقة", "تحديث قائمة الطلاب.")),
     ("teacher_approved", ("الحلقة", "تم اعتماد حسابك كمعلم.")),
     ("teacher_unapproved", ("الحلقة", "تحديث على اعتماد حسابك.")),
@@ -228,6 +228,17 @@ def _record(sub, accepted: bool, status: int | None, cat: str, *, kind: str = ""
     return False, cat
 
 
+def one_per_browser(subs) -> list:
+    """One row per browser endpoint: an account registered in both the app and the admin portal on the same phone
+    (a teacher with admin access) gets each notice once, not twice."""
+    seen, out = set(), []
+    for s in subs:
+        if s.endpoint not in seen:
+            seen.add(s.endpoint)
+            out.append(s)
+    return out
+
+
 def send_one(sub, payload: dict, *, kind: str = "") -> tuple[bool, str]:
     """Deliver to one device. Returns (delivered, failure category or ""). Never raises."""
     return _record(sub, *_post(sub, _data(sub, payload)), kind=kind)
@@ -291,7 +302,7 @@ def deliver(notification) -> int:
     subs = PushSubscription.objects.filter(user_id=n.recipient_id, active=True)
     if n.push_targets:  # a retry: only the devices that have not accepted it yet
         subs = subs.filter(pk__in=n.push_targets)
-    subs = list(subs)
+    subs = one_per_browser(subs)
     if not subs:
         # Inbox only: this account has not turned on notifications on any device (the usual reason a message is
         # "only in the app"). Counted in push_report; no personal data in the log.
@@ -370,7 +381,7 @@ def send_test(user) -> dict:
     """«إرسال إشعار تجريبي»: the fixed test text to the user's active devices (preferences do not apply)."""
     from .models import PushSubscription
 
-    subs = list(PushSubscription.objects.filter(user=user, active=True))
+    subs = one_per_browser(PushSubscription.objects.filter(user=user, active=True))
     results = [send_one(s, TEST, kind="test") for s in subs] if configured() else []
     return {"devices": len(subs), "sent": sum(1 for ok, _ in results if ok),
             "failed": sorted({c for ok, c in results if not ok})}

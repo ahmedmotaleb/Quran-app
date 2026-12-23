@@ -196,6 +196,9 @@ def create_row(row: dict, admin, request) -> User:
             teacher = User.objects.get(pk=c["teacher"]["id"])
             a = TeacherAssignment.objects.create(teacher=teacher, student=user, created_by=admin)
             audit("admin.teacher_assigned", actor=admin, target=a, request=request, source="csv_import")
+            from .reassign import tell_teacher
+
+            tell_teacher(teacher, user, a.pk)   # the teacher gives the new student a first session time
         if c.get("circle"):
             m, r = membership.join(Circle.objects.get(pk=c["circle"]["id"]), user, admin)  # same capacity checks
             audit("admin.circle_member_added", actor=admin, target=m, request=request, circle=m.circle_id, student=user.pk,

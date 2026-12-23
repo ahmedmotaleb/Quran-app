@@ -34,6 +34,24 @@ def _student_word(s: User) -> str:
     return "الطالبة" if s.gender == "female" else "الطالب"
 
 
+def new_student_notice(student: User) -> tuple[str, str]:
+    """The teacher's notice when a student is put under their name (owner request 23 Dec 2026): who it is, and that
+    they should give the student a first session time. Tapping it opens the student's page («حدّد موعد جلسة»)."""
+    her = student.gender == "female"
+    return ("طالبة جديدة سُجّلت على اسمك" if her else "طالب جديد سُجّل على اسمك",
+            f"سُجّلت {_student_word(student)} {student.full_name} ضمن طلابك. حدّد لها موعد الجلسة الأولى."
+            if her else f"سُجّل {_student_word(student)} {student.full_name} ضمن طلابك. حدّد له موعد الجلسة الأولى.")
+
+
+def tell_teacher(teacher: User, student: User, assignment_id: int | str) -> None:
+    """After commit, once per assignment (the same key in every path: assignment, «اختر معلمك», CSV import)."""
+    from apps.notifications.services import after_commit
+
+    title, body = new_student_notice(student)
+    after_commit(teacher, "student_assigned", title, body, link="/teacher/students", dedupe=f"assignment:{assignment_id}:teacher",
+                 data={"assignment": assignment_id, "student": student.pk, "sync": "assignment", "screen": "students"})
+
+
 def validate(student: User | None, teacher: User | None) -> None:
     if student is None or student.role != Role.STUDENT:
         raise ApiError("invalid", "تحقق من البيانات المُدخلة.", 400, {"student": ["اختر حساب طالب."]})
@@ -74,8 +92,8 @@ def assign_teacher(student: User, teacher: User, actor: User | None, *, source: 
                 notify(student, "teacher_assigned", "تم تغيير معلمك في حلقة" if current else "تم تعيين معلمك في حلقة",
                        f"تم تعيين {t} {role_word} لك. يمكنك الآن متابعة الحفظ والمراجعة {with_word}.",
                        link="/", dedupe=f"assignment:{new.pk}:student", data={"assignment": new.pk, "teacher": teacher.pk, "sync": "assignment"})
-            notify(teacher, "student_assigned", "طالب جديد في حلقتك", f"تم تعيين {_student_word(student)} {student.full_name} ضمن طلابك.",
-                   link="/teacher/students", dedupe=f"assignment:{new.pk}:teacher",
+            title, body = new_student_notice(student)
+            notify(teacher, "student_assigned", title, body, link="/teacher/students", dedupe=f"assignment:{new.pk}:teacher",
                    data={"assignment": new.pk, "student": student.pk, "sync": "assignment"})
             if current:
                 notify(current.teacher, "student_moved", "تحديث قائمة الطلاب", f"تم نقل {_student_word(student)} {student.full_name} إلى معلم آخر.",

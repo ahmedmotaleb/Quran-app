@@ -72,14 +72,14 @@ def test_full_reassignment_database_screens_notifications_and_push(world, keys, 
     assert n_s.title == "تم تغيير معلمك في حلقة"
     assert n_s.body == "تم تعيين الأستاذة t2 معلمةً لك. يمكنك الآن متابعة الحفظ والمراجعة معها."
     n_t2 = Notification.objects.get(recipient=world.t2, kind="student_assigned")
-    assert (n_t2.title, n_t2.body) == ("طالب جديد في حلقتك", "تم تعيين الطالب s1 ضمن طلابك.")
+    assert (n_t2.title, n_t2.body) == ("طالب جديد سُجّل على اسمك", "سُجّل الطالب s1 ضمن طلابك. حدّد له موعد الجلسة الأولى.")
     n_t1 = Notification.objects.get(recipient=world.t1, kind="student_moved")
     assert (n_t1.title, n_t1.body) == ("تحديث قائمة الطلاب", "تم نقل الطالب s1 إلى معلم آخر.")
     assert "الشيخ" not in n_s.body
 
     # 5. Push attempted and logged on each notification (the owner's text on the phone)
     titles = sorted(p["title"] for _, p in fake.sent)
-    assert titles == sorted(["تم تغيير معلمك في حلقة", "طالب جديد في حلقتك", "تحديث قائمة الطلاب"])
+    assert titles == sorted(["تم تغيير معلمك في حلقة", "طالب جديد سُجّل على اسمك", "تحديث قائمة الطلاب"])
     for n in (n_s, n_t2, n_t1):
         n.refresh_from_db()
         assert n.push_status == "sent" and n.push_attempts == 1

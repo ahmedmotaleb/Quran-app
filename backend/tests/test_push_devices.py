@@ -89,7 +89,7 @@ def test_sign_out_and_opt_out_only_this_device(world, keys, monkeypatch):
     assert list(PushSubscription.objects.filter(user=world.s1).values_list("endpoint", flat=True)) == [sub(2)["endpoint"]]
     notify(world.s1, "booking_confirmed", "x", dedupe="b1")
     assert [ep for ep, _ in fake.sent] == [sub(2)["endpoint"]]           # the desktop still receives
-    assert client_for(world.s1).delete("/api/v1/push/subscriptions", {"endpoint": sub(2)["endpoint"]}, format="json").json() == {"removed": 1}
+    assert client_for(world.s1).delete("/api/v1/push/subscriptions", {"endpoint": sub(2)["endpoint"]}, format="json").json() == {"removed": 1, "shared": False}
     assert not PushSubscription.objects.filter(user=world.s1).exists()
 
 

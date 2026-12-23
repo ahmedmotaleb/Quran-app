@@ -286,7 +286,10 @@ class LogoutView(APIView):
         if ep:
             from apps.notifications.models import PushSubscription
 
-            PushSubscription.objects.filter(user=request.user, endpoint=ep).delete()
+            from apps.notifications.views import portal_of
+
+            # Only the portal being signed out of: the browser's registration for the other one stays.
+            PushSubscription.objects.filter(user=request.user, endpoint=ep, portal=portal_of(request)).delete()
         from .social import current_session
 
         cur = current_session(request)

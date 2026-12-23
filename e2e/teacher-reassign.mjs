@@ -80,7 +80,7 @@ await step(S.page, 'notifications: the student, Teacher B and Teacher A each get
     if (body) await U.app.getByText(body, { exact: false }).first().waitFor();
   };
   await inbox(S, 'تم تغيير معلمك في حلقة', 'تم تعيين الأستاذ خالد العمري معلمًا لك. يمكنك الآن متابعة الحفظ والمراجعة معه.');
-  await inbox(TB, 'طالب جديد في حلقتك', 'تم تعيين الطالب يوسف أحمد ضمن طلابك.');
+  await inbox(TB, 'طالب جديد سُجّل على اسمك', 'سُجّل الطالب يوسف أحمد ضمن طلابك. حدّد له موعد الجلسة الأولى.');
   await inbox(TA, 'تحديث قائمة الطلاب', 'تم نقل الطالب يوسف أحمد إلى معلم آخر.');
   const n = sql("select count(*) from notifications_notification where kind in ('teacher_assigned','student_assigned','student_moved')");
   if (n !== '3') throw new Error(`expected 3 notification rows, got ${n}`);

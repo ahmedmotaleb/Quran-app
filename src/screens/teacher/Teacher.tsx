@@ -1,4 +1,4 @@
-import { CreateSessionButton, GoogleSessionActions } from './GoogleSessions';
+import { CreateSessionButton, GoogleSessionActions, ScheduleStudentButton } from './GoogleSessions';
 import { EvaluationForm, SeriesSection, SessionPeople, removeFromSession } from './GroupSessions';
 import { JoinButton } from '@/components/JoinButton';
 import { MeetingLinkError, meetingProvider, normalizeMeetingUrl } from '@/lib/meeting';
@@ -304,6 +304,7 @@ export function TeacherStudent() {
         {live && <StudentProgressLive key={u.id} id={Number(u.id)} />}
         {live && <ReviewSchedulesLive key={`r${u.id}`} id={Number(u.id)} />}
         {live && <TeacherCorrections key={`c${u.id}`} ctx={{ student: Number(u.id), source: 'review' }} title="الأخطاء ونقاط المراجعة" />}
+        {live && <ScheduleStudentButton student={Number(u.id)} name={u.name} />}
         <button onClick={() => openAssign(u.id, { fixed: true })} style={primaryBtn(52, 16)}><Icon name="plus" /> إضافة مهمة</button>
         <section style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700 }}>الخطة</h3>
